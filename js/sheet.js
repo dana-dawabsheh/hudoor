@@ -56,13 +56,14 @@ export function lookalikes(works, questions) {
 }
 
 // ---------- Page ----------
-export async function sheetPage(sid, { app, run, cleanup, byName, fullDate, statusOf, crumbs, drawSide }) {
+export async function sheetPage(sid, { app, run, cleanup, byName, fullDate, statusOf, crumbs, drawSide, guestInfo }) {
   const snap = await getDoc(doc(db, 'sessions', sid));
   if (!snap.exists()) return location.hash = '';
   const session = { id: sid, ...snap.data() };
   const [secSnap, students, m, c, k] = await Promise.all([getDoc(doc(db, 'sections', session.sectionId)), rows('sections', session.sectionId, 'roster'),
     ...['main', 'check', 'key'].map(x => getDoc(ref(sid, 'sheet', x)))]);
   const roster = students.sort(byName), nameOf = Object.fromEntries(roster.map(s => [s.id, s.name]));
+  const listed = new Set(roster.map(s => s.id));
   let main = m.data() || { status: 'draft', minutes: 90, questions: [{ id: 'q1', type: 'text', text: '' }] };
   let check = c.data() || { text: '', options: ['', '', '', ''] };
   let key = k.data() || { answer: 0 };
@@ -159,7 +160,7 @@ export async function sheetPage(sid, { app, run, cleanup, byName, fullDate, stat
 
   // ---- During the lab ----
   function live() {
-    let works = [], checks = {}, present = {}, openRow = null;
+    let works = [], checks = {}, present = {}, guests = [], openRow = null;
     const images = {};
     $('sheet').innerHTML = '<div id="top"></div><div id="sum" class="sum"></div><ul id="subs" class="roll subs"></ul>';
     const ends = () => main.openedAt.toMillis() + main.minutes * 60000;
@@ -180,13 +181,13 @@ export async function sheetPage(sid, { app, run, cleanup, byName, fullDate, stat
     }
     function table() {
       const by = Object.fromEntries(works.map(w => [w.id, w])), alike = lookalikes(works, main.questions);
-      const here = roster.filter(s => ['present', 'late'].includes(statusOf(present[s.id], session)) || by[s.id]);
+      const here = [...roster, ...guests].filter(s => ['present', 'late'].includes(statusOf(present[s.id], session)) || by[s.id]);
       $('sum').innerHTML = `<h2>${works.length} of ${here.length} submitted</h2>`;
       $('subs').innerHTML = here.length ? here.map(s => {
         const w = by[s.id], ch = checks[s.id];
-        if (!w) return `<li class="s-none"><div><b dir="auto">${esc(s.name)}</b><span class="num">${esc(s.id)}</span></div><span class="soft">Working</span></li>`;
+        if (!w) return `<li class="s-none"><div><b dir="auto">${esc(s.name)}</b><span class="num">${esc(s.id)}</span>${s.from ? `<span class="tagfrom">guest from <bdi>${esc(s.from)}</bdi></span>` : ''}</div><span class="soft">Working</span></li>`;
         const sc = scoreOf(w, ch, key), shown = openRow === s.id;
-        return `<li class="s-${sc ? 'present' : 'absent'}"><div><b dir="auto">${esc(s.name)}</b><span class="num">${esc(s.id)}</span>
+        return `<li class="s-${sc ? 'present' : 'absent'}"><div><b dir="auto">${esc(s.name)}</b><span class="num">${esc(s.id)}</span>${s.from ? `<span class="tagfrom">guest from <bdi>${esc(s.from)}</bdi></span>` : ''}
             <span>submitted ${clock(w.at)}</span><span>${ch ? (ch.choice === key.answer ? 'check answer correct' : 'check answer wrong') : 'check not answered'}</span>
             ${alike[s.id] ? `<span class="warn">Similar to ${[...alike[s.id]].map(x => `<bdi>${esc(nameOf[x] || x)}</bdi>`).join(', ')}</span>` : ''}</div>
           <div class="row"><div class="seg" role="group" aria-label="Mark for ${esc(s.name)}">${[0, 1, 2].map(n => `<button data-score="${n}" data-s="${esc(s.id)}" aria-pressed="${n === sc}">${n}</button>`).join('')}</div>
@@ -210,7 +211,14 @@ export async function sheetPage(sid, { app, run, cleanup, byName, fullDate, stat
     on(ref(sid, 'sheet', 'main'), s => { if (s.data()?.openedAt && $('top')) { main = s.data(); top(); } });
     on(collection(db, 'sessions', sid, 'work'), s => { works = s.docs.map(d => ({ id: d.id, ...d.data() })); $('subs') && table(); });
     on(collection(db, 'sessions', sid, 'checks'), s => { checks = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); $('subs') && table(); });
-    on(collection(db, 'sessions', sid, 'attendance'), s => { present = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); $('subs') && table(); });
+    on(collection(db, 'sessions', sid, 'attendance'), async s => {
+      present = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); $('subs') && table();
+      const ids = Object.keys(present).filter(x => !listed.has(x));
+      if (ids.length === guests.length) return;
+      guests = (await Promise.all(ids.map(x => guestInfo(session.ckey, x)))).sort(byName);
+      guests.forEach(g => nameOf[g.id] = g.name);
+      $('subs') && table();
+    });
     const t = setInterval(() => { if (!!$('shut') !== isOpen()) top(); }, 5000);
     cleanup.push(() => clearInterval(t));
   }

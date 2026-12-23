@@ -28,6 +28,47 @@ export function statusOf(mark, session) {
   return late ? 'late' : 'present';
 }
 
+// ---------- Guests: students of another section of the same course ----------
+const norm = t => t.trim().toLowerCase().replace(/\s+/g, ' ');
+const siblings = sec => sections.filter(s => s.id !== sec.id && norm(s.course) === norm(sec.course));
+async function courseKey(course) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(norm(course)));
+  return [...new Uint8Array(h)].slice(0, 10).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+// The security rules look up this list to accept a guest
+async function saveMembers(sec, ids) {
+  const key = await courseKey(sec.course);
+  for (let i = 0; i < ids.length; i += 400) {
+    const b = S.writeBatch(db);
+    ids.slice(i, i + 400).forEach(id => b.set(doc(db, 'courses', key, 'members', id), { sectionId: sec.id }));
+    await b.commit();
+  }
+  if (sec.ckey !== key) await S.updateDoc(doc(db, 'sections', sec.id), { ckey: key });
+  sec.ckey = key;
+  return key;
+}
+async function dropMembers(sec, ids) {
+  if (!sec.ckey) return;
+  for (const id of ids) {
+    const r = doc(db, 'courses', sec.ckey, 'members', id);
+    if ((await S.getDoc(r)).data()?.sectionId === sec.id) await S.deleteDoc(r);
+  }
+}
+// Makes sure every section of this course is on the list, then returns the course key
+async function courseReady(sec) {
+  const key = await courseKey(sec.course);
+  for (const s of [...siblings(sec), sec])
+    if (s.ckey !== key) await saveMembers(s, (await all('sections', s.id, 'roster')).map(r => r.id));
+  return key;
+}
+const people = {};
+export async function guestInfo(ckey, id) {
+  if (people[id]) return people[id];
+  const from = (await S.getDoc(doc(db, 'courses', ckey || '-', 'members', id))).data()?.sectionId;
+  const [r, s] = from ? await Promise.all([S.getDoc(doc(db, 'sections', from, 'roster', id)), S.getDoc(doc(db, 'sections', from))]) : [];
+  return people[id] = { id, name: r?.data()?.name || id, sectionId: from, from: s?.data()?.name || 'another section' };
+}
+
 let cleanup = [];
 const leave = () => { cleanup.forEach(f => f()); cleanup = []; document.body.classList.remove('projector', 'menu'); };
 
@@ -65,7 +106,7 @@ const route = run(async () => {
   const [page, id, tab] = location.hash.slice(1).split('/');
   if (page === 'section') await sectionPage(id, tab || 'labs');
   else if (page === 'session') await sessionPage(id);
-  else if (page === 'sheet') await sheetPage(id, { app, run, cleanup, byName, fullDate, statusOf, crumbs, drawSide });
+  else if (page === 'sheet') await sheetPage(id, { app, run, cleanup, byName, fullDate, statusOf, crumbs, drawSide, guestInfo });
   else await homePage();
   scrollTo(0, 0);
 });
@@ -141,9 +182,10 @@ async function labsTab(sec) {
       <span class="col">${s.status === 'open' ? '<i class="tag live">Check-in open</i>' : clock(s.createdAt)}</span>${icon('chev')}</a></li>`).join('')}</ul>` : ''}`;
   $('start').onsubmit = run(async e => {
     e.preventDefault();
-    const id = S.randomId(8);
+    const id = S.randomId(8), title = new FormData(e.target).get('title').trim();
+    e.submitter && (e.submitter.disabled = true);
     await S.setDoc(doc(db, 'sessions', id), {
-      sectionId: sec.id, title: new FormData(e.target).get('title').trim(), status: 'open', createdAt: S.serverTimestamp()
+      sectionId: sec.id, ckey: await courseReady(sec), title, status: 'open', createdAt: S.serverTimestamp()
     });
     location.hash = 'session/' + id;
   });
@@ -193,6 +235,7 @@ async function studentsTab(sec) {
       });
       await b.commit();
     }
+    await saveMembers(sec, good.map(s => s.id));
     await studentsTab(sec);
     toast(`${plural(good.length, 'student')} added.` + (bad.length ? ` Skipped ${plural(bad.length, 'line')}: ${bad.slice(0, 2).join(', ')}` : ''));
   });
@@ -208,6 +251,7 @@ async function studentsTab(sec) {
     if (drop && await ask({ title: 'Remove this student?', body: 'They disappear from the section and its report.', yes: 'Remove', danger: true })) {
       await S.deleteDoc(doc(db, 'sections', sec.id, 'roster', drop));
       await clearStanding(sec.id, [drop]);
+      await dropMembers(sec, [drop]);
       return studentsTab(sec);
     }
   });
@@ -230,8 +274,14 @@ async function settingsTab(sec) {
       <button id="gone" class="btn danger">Delete section</button></div>`;
   $('set').onsubmit = run(async e => {
     e.preventDefault();
-    const f = new FormData(e.target);
+    const f = new FormData(e.target), renamed = norm(f.get('course')) !== norm(sec.course);
+    const ids = renamed ? (await all('sections', sec.id, 'roster')).map(r => r.id) : [];
+    if (renamed) await dropMembers(sec, ids);
     await S.updateDoc(doc(db, 'sections', sec.id), { course: f.get('course').trim(), name: f.get('name').trim(), limit: +f.get('limit') });
+    if (renamed) {
+      const ckey = await saveMembers({ ...sec, course: f.get('course').trim() }, ids);
+      for (const s of await sessionsOf(sec.id)) await S.updateDoc(doc(db, 'sessions', s.id), { ckey });
+    }
     await route();
     toast('Changes saved.');
     refreshStanding(sections.find(s => s.id === sec.id));
@@ -242,6 +292,7 @@ async function settingsTab(sec) {
     for (const s of await sessionsOf(sec.id)) await deleteSession(s.id);
     const roster = await all('sections', sec.id, 'roster');
     await clearStanding(sec.id, roster.map(r => r.id));
+    await dropMembers(sec, roster.map(r => r.id));
     for (const r of roster) await S.deleteDoc(doc(db, 'sections', sec.id, 'roster', r.id));
     await S.deleteDoc(doc(db, 'sections', sec.id));
     location.hash = '';
@@ -259,7 +310,8 @@ async function sessionPage(id) {
   const sec = sections.find(s => s.id === session.sectionId);
   if (!sec) return location.hash = '';
   const roster = (await all('sections', sec.id, 'roster')).sort(byName);
-  let marks = {};
+  let marks = {}, guests = [];
+  const listed = new Set(roster.map(s => s.id));
   drawSide(sec.id);
 
   app.innerHTML = `<header class="head hide-p"><div>${crumbs(sec)}<h1 dir="auto">${esc(session.title)}</h1>
@@ -275,28 +327,33 @@ async function sessionPage(id) {
   });
   // After a change, update what students see once the clicking stops
   let due = null;
-  const later = () => { clearTimeout(due); due = setTimeout(() => { due = null; refreshStanding(sec); }, 2500); };
+  // Guests count in their own section, so those sections are refreshed as well
+  const refreshAll = () => [sec, ...sections.filter(s => guests.some(g => g.sectionId === s.id))].forEach(s => refreshStanding(s));
+  const later = () => { clearTimeout(due); due = setTimeout(() => { due = null; refreshAll(); }, 2500); };
   const st = s => statusOf(marks[s.id], session);
 
   function draw() {
     const n = k => roster.filter(s => st(s) === k).length, here = n('present') + n('late');
-    $('sum').innerHTML = `<h2>${here} of ${roster.length} here</h2><p>${[[n('late'), 'late'], [n('excused'), 'excused'],
+    const visiting = guests.filter(s => ['present', 'late'].includes(st(s))).length;
+    $('sum').innerHTML = `<h2>${here} of ${roster.length} here</h2><p>${[[visiting, visiting === 1 ? 'guest' : 'guests'], [n('late'), 'late'], [n('excused'), 'excused'],
       [roster.length - here - n('excused'), session.status === 'open' ? 'not here yet' : 'absent']].filter(x => x[0]).map(x => x.join(' ')).join(', ')}</p>`;
     // Newest check-in first, then everyone who has not checked in
     const at = s => marks[s.id]?.at ? time(marks[s.id].at) : 0;
     const on = s => ['present', 'late'].includes(st(s));
     const order = [...roster].sort((a, b) => on(b) - on(a) || (on(a) ? at(b) - at(a) : 0) || byName(a, b));
-    $('list').innerHTML = order.map(s => {
+    const row = s => {
       const v = st(s), m = marks[s.id];
-      return `<li class="s-${v || 'none'}"><div><b dir="auto">${esc(s.name)}</b><span class="num">${esc(s.id)}</span>
+      return `<li class="s-${v || 'none'}"><div><b dir="auto">${esc(s.name)}</b><span class="num">${esc(s.id)}</span>${s.from ? `<span class="tagfrom">from <bdi>${esc(s.from)}</bdi></span>` : ''}
         ${on(s) && m.at ? `<span>checked in ${clock(m.at)}</span>` : ''}${v === 'excused' && m.note ? `<span dir="auto">${esc(m.note)}</span>` : ''}</div>
-        <div class="seg" role="group" aria-label="Status for ${esc(s.name)}">${Object.entries(STATES).map(([k, t]) =>
+        <div class="seg" role="group" aria-label="Status for ${esc(s.name)}">${Object.entries(STATES).filter(([k]) => !s.from || k !== 'excused').map(([k, t]) =>
           `<button data-s="${esc(s.id)}" data-to="${k}" aria-pressed="${k === v}">${t}</button>`).join('')}</div></li>`;
-    }).join('');
+    };
+    $('list').innerHTML = order.map(row).join('') + (guests.length ? `<li class="group"><h2>Guests</h2><span>They count in their own section, in the lab with the same title.</span></li>${guests.map(row).join('')}` : '');
     // Seats fill in arrival order and carry no names, so they are safe to project
     if ($('seats')) {
       $('here').textContent = here;
-      $('seats').innerHTML = roster.map((_, i) => `<i class="${i < here ? 'on' : ''}"></i>`).join('');
+      $('plus').textContent = visiting ? `, plus ${plural(visiting, 'guest')}` : '';
+      $('seats').innerHTML = roster.map((_, i) => `<i class="${i < here ? 'on' : ''}"></i>`).join('') + '<i class="on"></i>'.repeat(visiting);
     }
   }
   $('list').onclick = async e => {
@@ -311,14 +368,14 @@ async function sessionPage(id) {
     if (!await ask({ title: 'Delete this lab?', body: 'Its attendance and lab sheet are deleted too. This cannot be undone.', yes: 'Delete lab', danger: true })) return;
     leave();
     await deleteSession(id);
-    refreshStanding(sec);
+    refreshAll();
     location.hash = `section/${sec.id}`;
   });
 
   // ---- Rotating code ----
   let timer = null, live = [], startedAt = 0, gone = false;
   const setStatus = run(async status => {
-    await S.updateDoc(doc(db, 'sessions', id), { status });
+    await S.updateDoc(doc(db, 'sessions', id), status === 'open' ? { status, ckey: await courseReady(sec) } : { status });
     if (status === 'closed') later();
   });
   const dropToken = t => S.deleteDoc(doc(db, 'sessions', id, 'tokens', t)).catch(() => {});
@@ -372,7 +429,7 @@ async function sessionPage(id) {
           <div class="track" style="--s:${QR_SECONDS}s"><i id="beat"></i></div></div>
         <div class="info"><h2 class="only-p">Scan to check in</h2><p class="only-p">Open your phone camera and point it at the code. It changes every ${QR_SECONDS} seconds.</p>
           <p id="qrerr" class="error"></p>
-          <p class="big"><b id="here">0</b> of ${roster.length} here</p><div id="seats" class="seats" aria-hidden="true"></div>
+          <p class="big"><b id="here">0</b> of ${roster.length} here<span id="plus"></span></p><div id="seats" class="seats" aria-hidden="true"></div>
           <div class="row"><button id="wide" class="btn gold hide-p">${icon('expand')}Show on projector</button>
           <button id="back" class="btn only-p">Back to class list</button>
           <button id="stop" class="btn">Close check-in</button></div>
@@ -386,36 +443,55 @@ async function sessionPage(id) {
     }
   }
   const lost = e => { console.error(e); toast('Live updates stopped. Reload the page.'); };
-  cleanup.push(() => { if (due) { clearTimeout(due); refreshStanding(sec); } },
+  cleanup.push(() => { if (due) { clearTimeout(due); refreshAll(); } },
     () => { gone = true; stopQR(); if (document.fullscreenElement) document.exitFullscreen(); },
     () => document.removeEventListener('fullscreenchange', fs),
     onSnapshot(doc(db, 'sessions', id), s => {
       if (!s.exists() || gone) return;
       session = { id, ...s.data() }; drawScreen(); draw();
     }, lost),
-    onSnapshot(collection(db, 'sessions', id, 'attendance'), s => {
+    onSnapshot(collection(db, 'sessions', id, 'attendance'), async s => {
       if (gone) return;
       marks = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); draw();
+      const ids = Object.keys(marks).filter(x => !listed.has(x));
+      if (ids.length === guests.length) return;
+      const found = await Promise.all(ids.map(x => guestInfo(session.ckey, x)));
+      if (!gone) { guests = found.sort(byName); draw(); }
     }, lost));
 }
 
 // ---------- Report ----------
-const LETTER = { present: 'P', late: 'L', absent: 'A', excused: 'E' };
+const LETTER = { present: 'P', late: 'L', absent: 'A', excused: 'E', guest: 'G', guestlate: 'GL' };
+const MEANING = { ...STATES, guest: 'Guest in another section', guestlate: 'Guest, late' };
 
 // Attendance totals for every student over the labs whose check-in is closed
 async function tally(sec) {
-  const [sessions, roster] = await Promise.all([sessionsOf(sec.id), all('sections', sec.id, 'roster')]);
+  const [every, roster] = await Promise.all([all('sessions'), all('sections', sec.id, 'roster')]);
   roster.sort(byName);
-  const done = sessions.filter(s => s.status === 'closed');
+  const closed = every.filter(s => s.status === 'closed').sort(byTime), done = closed.filter(s => s.sectionId === sec.id);
+  const others = new Set(siblings(sec).map(s => s.id));
+  // The same lab in the other sections of this course
+  const twins = done.map(d => closed.filter(s => others.has(s.sectionId) && norm(s.title) === norm(d.title)));
   const marks = await Promise.all(done.map(async s => Object.fromEntries((await all('sessions', s.id, 'attendance')).map(a => [a.id, a]))));
-  const rows = roster.map(s => {
-    const cells = marks.map((m, i) => statusOf(m[s.id], done[i]) || 'absent');
+  const rows = await Promise.all(roster.map(async s => {
+    const cells = marks.map((m, i) => statusOf(m[s.id], done[i]) || 'absent'), host = {};
+    // Absent here, but present in the same lab with another section?
+    await Promise.all(cells.map(async (c, i) => {
+      if (c !== 'absent') return;
+      for (const t of twins[i]) {
+        const v = statusOf((await S.getDoc(doc(db, 'sessions', t.id, 'attendance', s.id))).data(), t);
+        if (v !== 'present' && v !== 'late') continue;
+        cells[i] = v === 'late' ? 'guestlate' : 'guest';
+        host[i] = t.id;
+        return;
+      }
+    }));
     const n = c => cells.filter(x => x === c).length;
-    const fromLate = Math.floor(n('late') / LATES_PER_ABSENCE), total = n('absent') + fromLate;
-    return { ...s, cells, late: n('late'), excused: n('excused'), attended: n('present') + n('late'), missed: n('absent'), fromLate, total,
+    const late = n('late') + n('guestlate'), fromLate = Math.floor(late / LATES_PER_ABSENCE), total = n('absent') + fromLate;
+    return { ...s, cells, host, late, excused: n('excused'), attended: n('present') + n('guest') + late, missed: n('absent'), fromLate, total,
       missedLabs: done.filter((_, i) => cells[i] === 'absent').map(d => `${d.title} (${shortDate(d)})`),
       level: total >= sec.limit ? 'over' : total && total === sec.limit - 1 ? 'near' : '' };
-  });
+  }));
   return { done, rows };
 }
 
@@ -452,10 +528,12 @@ async function reportTab(sec) {
   if (!done.length) return $('body').innerHTML = '<div class="empty"><h2>Nothing to report yet</h2><p>The report starts after you close check-in for the first lab.</p></div>';
   const mail = Object.fromEntries(linked.map(s => [s.id, s.email]));
   const sheets = await Promise.all(done.map(s => sheetMarks(s.id)));
-  const anySheet = sheets.some(Boolean);
+  const away = {};
+  await Promise.all([...new Set(rows.flatMap(r => Object.values(r.host)))].map(async h => away[h] = await sheetMarks(h)));
+  const anySheet = sheets.some(Boolean) || Object.values(away).some(Boolean);
   for (const r of rows) {
     // A lab the student was excused from does not count toward participation
-    const counted = sheets.map((m, i) => m && r.cells[i] !== 'excused' ? m : null).filter(Boolean);
+    const counted = sheets.map((m, i) => r.cells[i] === 'excused' ? null : r.host[i] && away[r.host[i]] || m).filter(Boolean);
     r.got = counted.reduce((a, m) => a + (m[r.id] ?? 0), 0);
     r.of = counted.length * 2;
   }
@@ -467,14 +545,14 @@ async function reportTab(sec) {
   $('body').innerHTML = `${over.length || near.length ? `<div class="alerts">
       ${over.length ? `<div class="over"><b>At the absence limit</b>${names(over)}</div>` : ''}
       ${near.length ? `<div class="near"><b>One absence left</b>${names(near)}</div>` : ''}</div>` : ''}
-    <div class="bar"><p class="key">${Object.entries(LETTER).map(([k, l]) => `<span><i class="c-${k}">${l}</i>${STATES[k]}</span>`).join('')}
+    <div class="bar"><p class="key">${Object.entries(LETTER).map(([k, l]) => `<span><i class="c-${k}">${l}</i>${MEANING[k]}</span>`).join('')}
       <span>${LATES_PER_ABSENCE} lates count as 1 absence</span></p>
       <button id="xls" class="btn main">${icon('down')}Download Excel</button></div>
     <div class="scroll"><table class="grid"><thead><tr><th>Student</th>
       ${done.map(s => `<th class="c"><a href="#session/${s.id}" dir="auto">${esc(s.title)}</a><small>${shortDate(s)}</small></th>`).join('')}
       <th class="c">Lates</th>${anySheet ? '<th class="c">Lab sheets</th>' : ''}<th>Absences</th></tr></thead><tbody>
       ${rows.map(r => `<tr class="${r.level}"><td><b dir="auto">${esc(r.name)}</b><span class="num">${esc(r.id)}</span></td>
-        ${r.cells.map(c => `<td class="c"><i class="c-${c}" title="${STATES[c]}">${LETTER[c]}</i></td>`).join('')}
+        ${r.cells.map(c => `<td class="c"><i class="c-${c}" title="${MEANING[c]}">${LETTER[c]}</i></td>`).join('')}
         <td class="c">${r.late}</td>${anySheet ? `<td class="c">${r.got}/${r.of}</td>` : ''}
         <td class="total"><b>${r.total}</b> of ${sec.limit}${r.fromLate ? `<span>${r.fromLate} from lates</span>` : ''}</td></tr>`).join('')}
     </tbody></table></div>`;

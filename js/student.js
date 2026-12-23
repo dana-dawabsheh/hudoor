@@ -166,8 +166,9 @@ async function register(id) {
     const s = await getDoc(doc(db, 'sessions', session));
     if (!s.exists() || s.data().status !== 'open')
       return show('bad', 'Check-in is closed', 'If you are in the lab, tell your instructor.');
-    if (!(await getDoc(doc(db, 'sections', s.data().sectionId, 'roster', id))).exists())
-      return show('bad', 'You are not in this section', 'Tell your instructor.');
+    const [own, member] = await Promise.all([getDoc(doc(db, 'sections', s.data().sectionId, 'roster', id)),
+      getDoc(doc(db, 'courses', s.data().ckey || '-', 'members', id))]);
+    if (!own.exists() && !member.exists()) return show('bad', 'You are not in this course', 'Tell your instructor.');
     if ((await getDoc(doc(db, 'sessions', session, 'devices', device))).exists())
       return show('bad', 'This device checked in someone else', 'Each device can check in one student per lab.');
     show('bad', 'That code expired', 'Scan the new code on the lab screen.');
