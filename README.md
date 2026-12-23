@@ -1,50 +1,51 @@
-# دفتر الحضور
+# Hudoor
 
-تطبيق ويب لتسجيل حضور اللابات بكود QR يتغير كل 4 ثواني.
-HTML وJavaScript مع Firebase (Google Sign-In وFirestore).
+Attendance and lab sheets for university lab sections. Students check in by scanning a QR code that changes every 4 seconds, then solve and submit the lab sheet on any device.
 
-| الملف | شو بيعمل |
+![Check-in code on the projector](docs/projector.png)
+
+## What it does
+
+**Attendance**
+- A new code every 4 seconds. Each one expires after 12 seconds, so a photo or a copied link is useless outside the room.
+- One check-in per student and per device in each lab. A student number links to one Google account.
+- A live class list with Present, Late, Absent and Excused. More than 10 minutes after the start counts as late, and 3 lates count as 1 absence.
+- A projector view with the code and a head count, and no student names.
+
+**Lab sheets**
+- Code, text, or picture answers. Only students who checked in can open the sheet, and they submit once.
+- A check question appears after submitting and is marked automatically.
+- Answers that look alike are pointed out to the instructor.
+
+**Report**
+- Every lab in one grid, warnings before the absence limit, and an Excel export.
+
+![Live class list](docs/lab.png)
+![Section report](docs/report.png)
+
+## How it is built
+
+Plain HTML, CSS and JavaScript modules, with no build step. Firebase Authentication handles sign-in and Cloud Firestore stores the data. The security checks run on the server in [`firestore.rules`](firestore.rules), so changing the page in the browser does not get around them.
+
+| File | Purpose |
 |---|---|
-| `teacher.html` | لوحة الدكتورة |
-| `index.html` | صفحة الطالب التي يفتحها الكود |
-| `js/config.js` | الإعدادات، الملف الذي تعدلينه |
-| `firestore.rules` | قواعد الحماية على السيرفر |
-| `js/demo.js` | بيانات وهمية لوضع التجربة |
+| `teacher.html`, `js/teacher.js` | Instructor dashboard, live lab, report |
+| `js/sheet.js` | Writing and following lab sheets |
+| `index.html`, `js/student.js`, `js/sheet-student.js` | Student check-in and lab sheet |
+| `js/ui.js`, `style.css` | Shared interface |
+| `js/demo.js` | Demo mode with made-up data |
+| `js/config.js` | Firebase project and instructor email |
 
-## الخطوة 1: جربيه ببيانات وهمية
+## Run your own copy
 
-1. على GitHub اعملي Repository جديد باسم `hudoor` ويكون Public.
-2. فكي الضغط، ومن **Add file > Upload files** اسحبي كل **محتويات** المجلد، مع مجلدات `js` و`vendor`.
-3. **Settings > Pages**، اختاري Branch: `main` ثم Save. انتظري دقيقة أو ثنتين.
-4. افتحي `https://USERNAME.github.io/hudoor/teacher.html`
+1. Create a Firebase project. Turn on Google sign-in and Cloud Firestore.
+2. Add your site's domain under Authentication, Settings, Authorized domains.
+3. Put your email in `firestore.rules` and publish the rules in the Firestore console.
+4. Fill in `js/config.js` with your web app's settings and the same email.
+5. Host the folder on any static host, such as GitHub Pages.
 
-بهذا الوضع كل شي محفوظ بمتصفحك بس، فالتلفون ما بيقدر يسجل. استخدمي لينك "جربي كطالب" تحت الكود.
+Leave `apiKey` empty in `js/config.js` to try the app in demo mode without Firebase.
 
-## الخطوة 2: شغليه فعلياً مع Firebase
+## Limits
 
-من https://console.firebase.google.com :
-
-1. **Create a project**. Google Analytics مش ضروري.
-2. **Authentication > Get started > Google > Enable**.
-3. **Authentication > Settings > Authorized domains > Add domain** واكتبي `USERNAME.github.io`
-4. **Firestore Database > Create database**، واختاري Production mode.
-5. تبويب **Rules**: امسحي الموجود، والصقي محتوى `firestore.rules`، وغيري `your-email@gmail.com` لإيميلك، ثم **Publish**.
-6. **Project settings > General > Your apps > Web**: سجلي التطبيق، وانسخي `apiKey` و`authDomain` و`projectId` و`appId`.
-7. على GitHub عدلي `js/config.js`: الصقي القيم الأربع، وحطي إيميلك نفسه.
-
-قيم Firebase بهذا الملف مش سرية. الحماية من القواعد بالخطوة 5. لا ترفعي أبداً ملف أسماء طلاب على GitHub.
-
-## الخطوة 3: افحصيه قبل أول لاب
-
-اعملي سكشن تجريبي فيه رقمين لإلك ولصاحبتك، وتأكدي من هذول:
-
-- [ ] تلفون بيمسح الكود ويربط الرقم، والاسم بيطلع عندك.
-- [ ] بعد التسجيل، انسخي لينك الصفحة وافتحيه بتلفون ثاني: ما لازم يسجل.
-- [ ] صوري الكود، واستني 20 ثانية، وامسحي الصورة: لازم يقول الكود انتهى.
-- [ ] اكبسي "مش موجود"، وخلي نفس الطالب يمسح مرة ثانية: ما لازم يرجع حاضر.
-- [ ] افتحي `teacher.html` بحساب Google ثاني: ما لازم يدخل.
-
-## أول لاب
-
-أول مرة الطالب بيدخل بحساب Google وبيربط رقمه، وغالباً الكود بينتهي خلالها فبيمسح مرة ثانية.
-الأسهل تبعتي لهم لينك `https://USERNAME.github.io/hudoor/` قبل اللاب يربطوا أرقامهم من البيت.
+It does not stop a student from checking in for someone whose phone and account they hold, so the class list makes a quick roll call easy. Similar answers are a hint to look closer, not proof of copying.
