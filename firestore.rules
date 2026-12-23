@@ -47,6 +47,12 @@ service cloud.firestore {
       }
     }
 
+    // طلاب المادة بكل سكاشنها: عشان يحضروا ضيوف بسكشن ثاني
+    match /courses/{course}/members/{studentId} {
+      allow get: if signedIn() && myId() == studentId;
+      allow read, write: if isTeacher();
+    }
+
     // ملخص غيابات الطالب: كل طالب بيشوف تبعه بس
     match /standing/{studentId} {
       allow get: if signedIn() && myId() == studentId;
@@ -142,7 +148,8 @@ service cloud.firestore {
     function sessionOpenFor(sessionId, studentId) {
       let s = get(/databases/$(database)/documents/sessions/$(sessionId)).data;
       return s.status == 'open'
-        && exists(/databases/$(database)/documents/sections/$(s.sectionId)/roster/$(studentId));
+        && (exists(/databases/$(database)/documents/sections/$(s.sectionId)/roster/$(studentId))
+          || exists(/databases/$(database)/documents/courses/$(s.get('ckey', 'none'))/members/$(studentId)));
     }
   }
 }

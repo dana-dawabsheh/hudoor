@@ -10,6 +10,7 @@ Attendance and lab sheets for university lab sections. Students check in by scan
 - A new code every 4 seconds. Each one expires after 12 seconds, so a photo or a copied link is useless outside the room.
 - One check-in per student and per device in each lab. A student number links to one Google account.
 - A live class list with Present, Late, Absent and Excused. More than 10 minutes after the start counts as late, and 3 lates count as 1 absence.
+- Students can attend with another section of the same course. They show up as guests there, and the lab with the same title counts in their own section.
 - A projector view with the code and a head count, and no student names.
 
 **Lab sheets**
