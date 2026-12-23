@@ -207,6 +207,7 @@ async function studentsTab(sec) {
     }
     if (drop && await ask({ title: 'Remove this student?', body: 'They disappear from the section and its report.', yes: 'Remove', danger: true })) {
       await S.deleteDoc(doc(db, 'sections', sec.id, 'roster', drop));
+      await clearStanding(sec.id, [drop]);
       return studentsTab(sec);
     }
   });
@@ -233,12 +234,15 @@ async function settingsTab(sec) {
     await S.updateDoc(doc(db, 'sections', sec.id), { course: f.get('course').trim(), name: f.get('name').trim(), limit: +f.get('limit') });
     await route();
     toast('Changes saved.');
+    refreshStanding(sections.find(s => s.id === sec.id));
   });
   $('gone').onclick = run(async () => {
     if (!await ask({ title: `Delete ${sec.course}, ${sec.name}?`, body: 'Download the Excel report first if you still need it. This cannot be undone.', yes: 'Delete section', danger: true })) return;
     $('gone').disabled = true; $('gone').textContent = 'Deleting';
     for (const s of await sessionsOf(sec.id)) await deleteSession(s.id);
-    for (const r of await all('sections', sec.id, 'roster')) await S.deleteDoc(doc(db, 'sections', sec.id, 'roster', r.id));
+    const roster = await all('sections', sec.id, 'roster');
+    await clearStanding(sec.id, roster.map(r => r.id));
+    for (const r of roster) await S.deleteDoc(doc(db, 'sections', sec.id, 'roster', r.id));
     await S.deleteDoc(doc(db, 'sections', sec.id));
     location.hash = '';
     toast('Section deleted.');
@@ -265,7 +269,13 @@ async function sessionPage(id) {
       <section class="hide-p"><div id="sum" class="sum"></div><ul id="list" class="roll"></ul>
       <button id="del" class="btn ghost red">${icon('trash')}Delete this lab</button></section></div>`;
 
-  const put = run((sid, data) => S.setDoc(doc(db, 'sessions', id, 'attendance', sid), data, { merge: true }));
+  const put = run(async (sid, data) => {
+    await S.setDoc(doc(db, 'sessions', id, 'attendance', sid), data, { merge: true });
+    if (session.status === 'closed') later();
+  });
+  // After a change, update what students see once the clicking stops
+  let due = null;
+  const later = () => { clearTimeout(due); due = setTimeout(() => { due = null; refreshStanding(sec); }, 2500); };
   const st = s => statusOf(marks[s.id], session);
 
   function draw() {
@@ -301,12 +311,16 @@ async function sessionPage(id) {
     if (!await ask({ title: 'Delete this lab?', body: 'Its attendance and lab sheet are deleted too. This cannot be undone.', yes: 'Delete lab', danger: true })) return;
     leave();
     await deleteSession(id);
+    refreshStanding(sec);
     location.hash = `section/${sec.id}`;
   });
 
   // ---- Rotating code ----
   let timer = null, live = [], startedAt = 0, gone = false;
-  const setStatus = run(status => S.updateDoc(doc(db, 'sessions', id), { status }));
+  const setStatus = run(async status => {
+    await S.updateDoc(doc(db, 'sessions', id), { status });
+    if (status === 'closed') later();
+  });
   const dropToken = t => S.deleteDoc(doc(db, 'sessions', id, 'tokens', t)).catch(() => {});
 
   async function tick() {
@@ -372,7 +386,8 @@ async function sessionPage(id) {
     }
   }
   const lost = e => { console.error(e); toast('Live updates stopped. Reload the page.'); };
-  cleanup.push(() => { gone = true; stopQR(); if (document.fullscreenElement) document.exitFullscreen(); },
+  cleanup.push(() => { if (due) { clearTimeout(due); refreshStanding(sec); } },
+    () => { gone = true; stopQR(); if (document.fullscreenElement) document.exitFullscreen(); },
     () => document.removeEventListener('fullscreenchange', fs),
     onSnapshot(doc(db, 'sessions', id), s => {
       if (!s.exists() || gone) return;
@@ -387,39 +402,78 @@ async function sessionPage(id) {
 // ---------- Report ----------
 const LETTER = { present: 'P', late: 'L', absent: 'A', excused: 'E' };
 
-async function reportTab(sec) {
+// Attendance totals for every student over the labs whose check-in is closed
+async function tally(sec) {
   const [sessions, roster] = await Promise.all([sessionsOf(sec.id), all('sections', sec.id, 'roster')]);
   roster.sort(byName);
   const done = sessions.filter(s => s.status === 'closed');
-  if (!done.length) return $('body').innerHTML = '<div class="empty"><h2>Nothing to report yet</h2><p>The report starts after you close check-in for the first lab.</p></div>';
-  const [marks, sheets] = await Promise.all([
-    Promise.all(done.map(async s => Object.fromEntries((await all('sessions', s.id, 'attendance')).map(a => [a.id, a])))),
-    Promise.all(done.map(s => sheetMarks(s.id)))]);
-  const anySheet = sheets.some(Boolean);
-
+  const marks = await Promise.all(done.map(async s => Object.fromEntries((await all('sessions', s.id, 'attendance')).map(a => [a.id, a]))));
   const rows = roster.map(s => {
     const cells = marks.map((m, i) => statusOf(m[s.id], done[i]) || 'absent');
     const n = c => cells.filter(x => x === c).length;
-    const fromLate = Math.floor(n('late') / LATES_PER_ABSENCE);
-    // A lab the student was excused from does not count toward participation
-    const counted = sheets.map((m, i) => m && cells[i] !== 'excused' ? m : null).filter(Boolean);
-    return { ...s, cells, late: n('late'), excused: n('excused'), attended: n('present') + n('late'), missed: n('absent'), fromLate,
-      total: n('absent') + fromLate, got: counted.reduce((a, m) => a + (m[s.id] ?? 0), 0), of: counted.length * 2 };
+    const fromLate = Math.floor(n('late') / LATES_PER_ABSENCE), total = n('absent') + fromLate;
+    return { ...s, cells, late: n('late'), excused: n('excused'), attended: n('present') + n('late'), missed: n('absent'), fromLate, total,
+      missedLabs: done.filter((_, i) => cells[i] === 'absent').map(d => `${d.title} (${shortDate(d)})`),
+      level: total >= sec.limit ? 'over' : total && total === sec.limit - 1 ? 'near' : '' };
   });
-  const level = r => r.total >= sec.limit ? 'over' : r.total === sec.limit - 1 && r.total ? 'near' : '';
-  const over = rows.filter(r => level(r) === 'over'), near = rows.filter(r => level(r) === 'near');
-  const names = l => l.map(r => `<bdi>${esc(r.name)}</bdi>`).join(', ');
+  return { done, rows };
+}
+
+// Each student can read one small document with their own absence count
+async function saveStanding(sec, rows) {
+  for (let i = 0; i < rows.length; i += 200) {
+    const b = S.writeBatch(db);
+    rows.slice(i, i + 200).forEach(r => b.set(doc(db, 'standing', r.id), { [sec.id]: {
+      course: sec.course, section: sec.name, total: r.total, limit: sec.limit, late: r.late, fromLate: r.fromLate, missed: r.missedLabs
+    } }, { merge: true }));
+    await b.commit();
+  }
+}
+const clearStanding = (secId, ids) => Promise.all(ids.map(id => S.setDoc(doc(db, 'standing', id), { [secId]: null }, { merge: true })));
+const refreshStanding = run(async sec => saveStanding(sec, (await tally(sec)).rows));
+
+// Opens a ready message in Gmail. Nothing is sent until the instructor presses Send.
+function warningLink(sec, r, email) {
+  const left = r.level === 'near';
+  const body = [`Dear ${firstName(r.name)},`,
+    left ? `You have ${plural(r.total, 'absence')} in ${sec.course}, ${sec.name}. The limit is ${sec.limit}, so you have one absence left.`
+      : `You have reached the absence limit in ${sec.course}, ${sec.name}. You have ${plural(r.total, 'absence')} and the limit is ${sec.limit}.`,
+    [r.missedLabs.length ? `Missed labs: ${r.missedLabs.join(', ')}.` : '',
+      r.fromLate ? `${plural(r.fromLate, 'absence')} from late arrivals: every ${LATES_PER_ABSENCE} lates count as one absence.` : ''].filter(Boolean).join('\n'),
+    left ? 'If something here is wrong, or you had an excuse, please reply to this email.'
+      : 'Please come and see me before the next lab. If something here is wrong, or you had an excuse, reply to this email.',
+    'Your lab instructor'].join('\n\n');
+  return 'https://mail.google.com/mail/?' + new URLSearchParams({ authuser: auth.currentUser.email, view: 'cm', fs: '1', to: email,
+    su: `${left ? 'Attendance warning' : 'Absence limit reached'}: ${sec.course}`, body });
+}
+
+async function reportTab(sec) {
+  const [{ done, rows }, linked] = await Promise.all([tally(sec), all('students')]);
+  if (!done.length) return $('body').innerHTML = '<div class="empty"><h2>Nothing to report yet</h2><p>The report starts after you close check-in for the first lab.</p></div>';
+  const mail = Object.fromEntries(linked.map(s => [s.id, s.email]));
+  const sheets = await Promise.all(done.map(s => sheetMarks(s.id)));
+  const anySheet = sheets.some(Boolean);
+  for (const r of rows) {
+    // A lab the student was excused from does not count toward participation
+    const counted = sheets.map((m, i) => m && r.cells[i] !== 'excused' ? m : null).filter(Boolean);
+    r.got = counted.reduce((a, m) => a + (m[r.id] ?? 0), 0);
+    r.of = counted.length * 2;
+  }
+  saveStanding(sec, rows).catch(console.error);
+  const over = rows.filter(r => r.level === 'over'), near = rows.filter(r => r.level === 'near');
+  const names = l => `<ul>${l.map(r => `<li><bdi>${esc(r.name)}</bdi>${mail[r.id]
+    ? `<a class="btn small" target="_blank" rel="noopener" href="${esc(warningLink(sec, r, mail[r.id]))}">Email warning</a>` : '<span class="fine">no email yet, has not signed in</span>'}</li>`).join('')}</ul>`;
 
   $('body').innerHTML = `${over.length || near.length ? `<div class="alerts">
-      ${over.length ? `<p class="over"><b>At the absence limit</b> ${names(over)}</p>` : ''}
-      ${near.length ? `<p class="near"><b>One absence left</b> ${names(near)}</p>` : ''}</div>` : ''}
+      ${over.length ? `<div class="over"><b>At the absence limit</b>${names(over)}</div>` : ''}
+      ${near.length ? `<div class="near"><b>One absence left</b>${names(near)}</div>` : ''}</div>` : ''}
     <div class="bar"><p class="key">${Object.entries(LETTER).map(([k, l]) => `<span><i class="c-${k}">${l}</i>${STATES[k]}</span>`).join('')}
       <span>${LATES_PER_ABSENCE} lates count as 1 absence</span></p>
       <button id="xls" class="btn main">${icon('down')}Download Excel</button></div>
     <div class="scroll"><table class="grid"><thead><tr><th>Student</th>
       ${done.map(s => `<th class="c"><a href="#session/${s.id}" dir="auto">${esc(s.title)}</a><small>${shortDate(s)}</small></th>`).join('')}
       <th class="c">Lates</th>${anySheet ? '<th class="c">Lab sheets</th>' : ''}<th>Absences</th></tr></thead><tbody>
-      ${rows.map(r => `<tr class="${level(r)}"><td><b dir="auto">${esc(r.name)}</b><span class="num">${esc(r.id)}</span></td>
+      ${rows.map(r => `<tr class="${r.level}"><td><b dir="auto">${esc(r.name)}</b><span class="num">${esc(r.id)}</span></td>
         ${r.cells.map(c => `<td class="c"><i class="c-${c}" title="${STATES[c]}">${LETTER[c]}</i></td>`).join('')}
         <td class="c">${r.late}</td>${anySheet ? `<td class="c">${r.got}/${r.of}</td>` : ''}
         <td class="total"><b>${r.total}</b> of ${sec.limit}${r.fromLate ? `<span>${r.fromLate} from lates</span>` : ''}</td></tr>`).join('')}

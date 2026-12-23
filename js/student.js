@@ -92,12 +92,28 @@ function confirmId(user, id, name) {
 
 const nameOf = async id => (await getDoc(doc(db, 'directory', id))).data()?.name || id;
 
+// The student's own absence count per section, kept up to date by the instructor's app
+const standingOf = async id => {
+  const d = await getDoc(doc(db, 'standing', id)).catch(() => null);
+  return Object.entries(d?.data() || {}).filter(([, v]) => v).map(([sec, v]) => ({ sec, ...v }));
+};
+const advice = v => v.total >= v.limit ? 'You have reached the limit. Talk to your instructor.'
+  : v.total === v.limit - 1 && v.total ? 'You have one absence left.' : '';
+
 async function idle(id) {
   const name = esc(await nameOf(id));
   show('idle', name, 'To check in, scan the code on the lab screen with your phone camera.', `
     <form id="lab"><label>Doing the lab sheet? Enter the lab code
     <input id="code" class="pinbox" inputmode="numeric" maxlength="4" autocomplete="off" required></label>
     <button class="btn main big">Open lab sheet</button></form><p id="err" class="error" role="alert"></p>`);
+  standingOf(id).then(list => {
+    if (!document.getElementById('lab') || !list.length) return;
+    app.insertAdjacentHTML('beforeend', `<section class="mine"><h2>Your absences</h2>${list.map(v => `
+      <div class="${v.total >= v.limit ? 'over' : advice(v) ? 'near' : ''}"><p><b dir="auto">${esc(v.course)}</b><span dir="auto">${esc(v.section)}</span></p>
+      <p class="tot"><b>${+v.total}</b> of ${+v.limit}</p>
+      ${advice(v) ? `<p class="full"><b>${advice(v)}</b></p>` : ''}${v.missed?.length ? `<p class="full" dir="auto">Missed: ${esc(v.missed.join(', '))}</p>` : ''}
+      ${v.late ? `<p class="full">Late ${v.late === 1 ? 'once' : `${+v.late} times`}. Every 3 lates count as 1 absence.</p>` : ''}</div>`).join('')}</section>`);
+  });
   const go = async code => {
     try {
       const sid = /^\d{4}$/.test(code) && await sessionFromCode(code);
@@ -114,6 +130,10 @@ async function idle(id) {
 // After check-in: go to the sheet on the same device
 async function present(session, id, title) {
   show('ok', title, esc(await nameOf(id)), '<button id="sheet" class="btn big">Open lab sheet</button><p id="err"></p>');
+  Promise.all([standingOf(id), getDoc(doc(db, 'sessions', session))]).then(([list, s]) => {
+    const v = list.find(x => x.sec === s.data()?.sectionId), h = document.querySelector('[data-state=ok] .sub');
+    if (v && h && document.getElementById('sheet')) h.insertAdjacentHTML('afterend', `<p class="note">Absences so far: ${+v.total} of ${+v.limit}. ${advice(v)}</p>`);
+  }).catch(() => {});
   document.getElementById('sheet').onclick = async () => {
     if (await sheetReady(session).catch(() => false)) return sheet(session, id);
     // They may have submitted already, or the sheet is not open yet
