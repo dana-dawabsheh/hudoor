@@ -19,7 +19,7 @@ Attendance and lab sheets for university lab sections. Students check in by scan
 - Answers that look alike are pointed out to the instructor.
 
 **Report**
-- Every lab in one grid, warnings before the absence limit, and an Excel export.
+- Every lab in one grid, warnings before the absence limit, and an Excel export. One button on the home page downloads every course as a zip of Excel workbooks.
 - A ready warning email for students near the limit, opened in Gmail for the instructor to review and send.
 - Students see their own absence count on their page and when they check in.
 
@@ -35,6 +35,7 @@ Plain HTML, CSS and JavaScript modules, with no build step. Firebase Authenticat
 | `teacher.html`, `js/teacher.js` | Instructor dashboard, live lab, report |
 | `js/sheet.js` | Writing and following lab sheets |
 | `index.html`, `js/student.js`, `js/sheet-student.js` | Student check-in and lab sheet |
+| `js/export.js` | Excel workbooks and the zip |
 | `js/ui.js`, `style.css` | Shared interface |
 | `js/demo.js` | Demo mode with made-up data |
 | `js/config.js` | Firebase project and instructor email |
