@@ -1,5 +1,9 @@
 import * as S from './sdk.js';
 import { TEACHER_EMAIL, QR_SECONDS, AUTO_CLOSE_MINUTES } from './config.js';
+
+// بعد كم دقيقة من "ابدئي الحضور" ينحسب الطالب متأخر
+const LATE_MINUTES = 10;
+
 const { db, auth, doc, collection, getDocs, onSnapshot, esc } = S;
 
 const app = document.getElementById('app');
@@ -8,6 +12,13 @@ const $ = id => document.getElementById(id);
 const all = async (...path) => (await getDocs(collection(db, ...path))).docs.map(d => ({ id: d.id, ...d.data() }));
 const time = t => t?.toMillis ? t.toMillis() : Date.now();
 const dateOf = s => new Date(time(s.createdAt)).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' });
+const fullDate = s => {
+  const d = new Date(time(s.createdAt));
+  return `${d.toLocaleDateString('ar', { weekday: 'long' })} ${d.toLocaleDateString('en-GB')}`;
+};
+const clock = t => new Date(time(t)).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+// قرار الدكتورة أولاً، وإذا ما قررت نحسب من وقت المسح
+const isLate = (m, s) => m?.status === 'present' && (m.late ?? !!(m.at && time(m.at) - time(s.createdAt) > LATE_MINUTES * 60000));
 const byTime = (a, b) => time(a.createdAt) - time(b.createdAt);
 const byName = (a, b) => a.name.localeCompare(b.name, 'ar');
 
@@ -105,7 +116,7 @@ async function labsTab(sec) {
       <label>عنوان اللاب<input name="title" value="لاب ${sessions.length + 1}" required></label>
       <button class="primary">ابدئي الحضور</button></form>
     <ul class="rows">${[...sessions].reverse().map(s => `<li>
-      <a href="#session/${s.id}"><strong>${esc(s.title)}</strong><span>${dateOf(s)}</span>
+      <a href="#session/${s.id}"><strong>${esc(s.title)}</strong><span>${fullDate(s)}</span>
       ${s.status === 'open' ? '<span class="tag open">التسجيل مفتوح</span>' : ''}</a></li>`).join('')}</ul>`;
   $('start').onsubmit = run(async e => {
     e.preventDefault();
@@ -185,7 +196,7 @@ async function sessionPage(id) {
   let marks = {};
   const back = `#section/${session.sectionId}`;
 
-  app.innerHTML = `<h1>${esc(session.title)} <small>${dateOf(session)}</small></h1>
+  app.innerHTML = `<h1>${esc(session.title)} <small>${fullDate(session)}، بدأ ${clock(session.createdAt)}</small></h1>
     <div class="session">
       <aside id="screen"></aside>
       <section><h2 id="count"></h2><table class="live"><tbody id="list"></tbody></table>
@@ -193,30 +204,36 @@ async function sessionPage(id) {
     </div>`;
 
   const setMark = run((sid, status, note = '') =>
-    S.setDoc(doc(db, 'sessions', id, 'attendance', sid), { status, note, at: S.serverTimestamp() }, { merge: true }));
+    S.setDoc(doc(db, 'sessions', id, 'attendance', sid), { status, note }, { merge: true }));
+  const setLate = run((sid, late) =>
+    S.setDoc(doc(db, 'sessions', id, 'attendance', sid), { late }, { merge: true }));
 
   const label = { present: 'حاضر', excused: 'عذر', removed: 'غايب' };
   function drawList() {
     const st = s => marks[s.id]?.status;
     const present = roster.filter(s => st(s) === 'present').length;
-    $('count').innerHTML = `${present} حاضر <small>من ${roster.length}</small>`;
+    const late = roster.filter(s => isLate(marks[s.id], session)).length;
+    $('count').innerHTML = `${present} حاضر <small>من ${roster.length}${late ? `، منهم ${late} متأخر` : ''}</small>`;
     if ($('big')) $('big').textContent = present;
     // آخر واحد سجل فوق، واللي ما سجلوا تحت
     const rows = [...roster].sort((a, b) => (st(b) === 'present') - (st(a) === 'present')
-      || (st(a) === 'present' ? time(marks[b.id].at) - time(marks[a.id].at) : byName(a, b)));
+      || (st(a) === 'present' ? (marks[b.id].at ? time(marks[b.id].at) : 0) - (marks[a.id].at ? time(marks[a.id].at) : 0) : byName(a, b)));
     $('list').innerHTML = rows.map(s => {
-      const v = st(s);
+      const v = st(s), late = isLate(marks[s.id], session);
       return `<tr class="${v || 'none'}"><td>${esc(s.name)}<span class="num">${esc(s.id)}</span></td>
-        <td class="state">${label[v] || (session.status === 'open' ? 'لسا ما سجل' : 'غايب')}
+        <td class="state">${late ? '<span class="late">متأخر</span>' : label[v] || (session.status === 'open' ? 'لسا ما سجل' : 'غايب')}
+        ${v === 'present' && marks[s.id].at ? `<span class="num">${clock(marks[s.id].at)}</span>` : ''}
         ${v === 'excused' && marks[s.id].note ? `<span class="muted">${esc(marks[s.id].note)}</span>` : ''}</td>
         <td class="acts">${v === 'present'
-          ? `<button data-s="${esc(s.id)}" data-to="removed">مش موجود</button>`
+          ? `<button data-late="${esc(s.id)}" data-v="${late ? '' : '1'}">${late ? 'مش متأخر' : 'متأخر'}</button>
+             <button data-s="${esc(s.id)}" data-to="removed">مش موجود</button>`
           : `<button data-s="${esc(s.id)}" data-to="present">حاضر</button>
              ${v === 'excused' ? '' : `<button data-s="${esc(s.id)}" data-to="excused">عذر</button>`}`}</td></tr>`;
     }).join('');
   }
   $('list').onclick = e => {
-    const { s, to } = e.target.dataset;
+    const { s, to, late, v } = e.target.dataset;
+    if (late) return setLate(late, !!v);
     if (!s) return;
     if (to !== 'excused') return setMark(s, to);
     const note = prompt('شو العذر؟ (اختياري)', '');
@@ -307,19 +324,20 @@ async function reportTab(sec) {
   if (!done.length) return $('body').innerHTML = '<p class="muted">التقرير بيظهر بعد ما تسكّري أول لاب.</p>';
 
   const rows = roster.map(s => {
-    const cells = marks.map(m => ({ present: 'ح', excused: 'ع' }[m[s.id]?.status] || 'غ'));
+    const cells = marks.map((m, i) => isLate(m[s.id], done[i]) ? 'م'
+      : { present: 'ح', excused: 'ع' }[m[s.id]?.status] || 'غ');
     const n = c => cells.filter(x => x === c).length;
-    return { ...s, cells, present: n('ح'), absent: n('غ'), excused: n('ع') };
+    return { ...s, cells, present: n('ح') + n('م'), late: n('م'), absent: n('غ'), excused: n('ع') };
   });
   const level = r => r.absent >= sec.limit ? 'over' : r.absent === sec.limit - 1 && r.absent ? 'near' : '';
-  $('body').innerHTML = `<p class="key"><b class="c-ح">ح</b> حاضر <b class="c-غ">غ</b> غايب <b class="c-ع">ع</b> عذر، ما بينحسب غياب
+  $('body').innerHTML = `<p class="key"><b class="c-ح">ح</b> حاضر <b class="c-م">م</b> متأخر، بينحسب حاضر <b class="c-غ">غ</b> غايب <b class="c-ع">ع</b> عذر، ما بينحسب غياب
       <button id="xls" class="primary">نزّلي Excel</button></p>
     <div class="scroll"><table class="grid"><thead><tr><th>الطالب</th>
       ${done.map(s => `<th><a href="#session/${s.id}">${esc(s.title)}</a><small>${dateOf(s)}</small></th>`).join('')}
-      <th>الغياب</th></tr></thead><tbody>
+      <th>التأخير</th><th>الغياب</th></tr></thead><tbody>
       ${rows.map(r => `<tr class="${level(r)}"><td>${esc(r.name)}<span class="num">${esc(r.id)}</span></td>
         ${r.cells.map(c => `<td class="c c-${c}">${c}</td>`).join('')}
-        <td class="total">${r.absent} من ${sec.limit}
+        <td class="c">${r.late}</td><td class="total">${r.absent} من ${sec.limit}
         ${level(r) === 'over' ? '<span>وصل الحد</span>' : level(r) === 'near' ? '<span>باقي غياب واحد</span>' : ''}</td></tr>`).join('')}
     </tbody></table></div>`;
   $('xls').onclick = run(async () => {
@@ -328,9 +346,9 @@ async function reportTab(sec) {
       s.src = 'vendor/xlsx.full.min.js'; s.onload = ok; s.onerror = no; document.head.append(s);
     });
     const ws = XLSX.utils.aoa_to_sheet([
-      ['الرقم الجامعي', 'الاسم', ...done.map(s => `${s.title} (${dateOf(s)})`), 'حضور', 'غياب', 'عذر'],
-      ...rows.map(r => [r.id, r.name, ...r.cells, r.present, r.absent, r.excused])]);
-    ws['!cols'] = [{ wch: 15 }, { wch: 26 }, ...done.map(() => ({ wch: 14 })), { wch: 8 }, { wch: 8 }, { wch: 8 }];
+      ['الرقم الجامعي', 'الاسم', ...done.map(s => `${s.title} (${fullDate(s)})`), 'حضور', 'منها تأخير', 'غياب', 'عذر'],
+      ...rows.map(r => [r.id, r.name, ...r.cells, r.present, r.late, r.absent, r.excused])]);
+    ws['!cols'] = [{ wch: 15 }, { wch: 26 }, ...done.map(() => ({ wch: 26 })), { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 8 }];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'الحضور');
     wb.Workbook = { Views: [{ RTL: true }] };
