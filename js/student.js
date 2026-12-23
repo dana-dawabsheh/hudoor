@@ -1,16 +1,17 @@
 import * as S from './sdk.js';
+import { logo, icon } from './ui.js';
 import { sessionFromCode, sheetReady, openSheet } from './sheet-student.js';
 const { db, auth, doc, getDoc, esc } = S;
 const app = document.getElementById('app');
 
-// 1) نأخذ الكود من اللينك ثم نمسحه فوراً من شريط العنوان.
-//    لو الطالب نسخ اللينك بعدها، بينسخ صفحة فاضية من الكود.
+// Take the code from the link, then clear it from the address bar right away,
+// so a copied link carries no code.
 const params = new URLSearchParams(location.search);
 let scan = params.get('s') ? { session: params.get('s'), token: params.get('t') || '-' } : null;
 let labCode = params.get('lab');
 history.replaceState(null, '', location.pathname);
 
-// رقم ثابت لهذا الجهاز، عشان ما يسجل لأكثر من طالب بنفس المحاضرة
+// A fixed id for this device, so it checks in one student per lab
 const box = S.DEMO ? sessionStorage : localStorage;
 function deviceId() {
   try { return box.hudoorDevice || (box.hudoorDevice = S.randomId(20)); }
@@ -19,8 +20,9 @@ function deviceId() {
 
 const show = (kind, title, text = '', extra = '') => {
   document.body.dataset.state = kind;
-  app.innerHTML = `<h1>${title}</h1>${text && `<p>${text}</p>`}${extra}
-    ${auth.currentUser && kind !== 'wait' ? '<button id="bye" class="bye">خروج من الحساب</button>' : ''}`;
+  document.getElementById('top').innerHTML = `<span class="brand">${logo}<span>Hudoor</span></span>
+    ${auth.currentUser && kind !== 'wait' ? '<button id="bye" class="btn ghost">Sign out</button>' : ''}`;
+  app.innerHTML = `${kind === 'ok' || kind === 'bad' ? `<div class="badge">${icon(kind === 'ok' ? 'check' : 'x')}</div>` : ''}<h1>${title}</h1>${text && `<p class="sub">${text}</p>`}${extra}`;
   const bye = document.getElementById('bye');
   if (bye) bye.onclick = () => S.signOut(auth);
 };
@@ -36,42 +38,42 @@ S.onAuthStateChanged(auth, async user => {
 });
 
 function askLogin() {
-  show('form', 'أهلاً', 'أول مرة بس: ادخل بحساب Google واربطه برقمك الجامعي.',
-    '<button id="in" class="primary">الدخول بحساب Google</button><p id="err" class="error"></p>');
+  show('form', 'Welcome', 'Sign in once with Google and link your student number. After that, checking in takes one scan.',
+    '<button id="in" class="btn main big">Sign in with Google</button><p id="err" class="error"></p>');
   document.getElementById('in').onclick = () => {
-    // على الكمبيوتر الدخول بينتهي مع إغلاق المتصفح، لأنه ممكن يكون جهاز المختبر
+    // On computers the sign-in ends with the browser session: it may be a lab machine
     const phone = matchMedia('(pointer: coarse)').matches;
     S.setPersistence(auth, phone ? S.browserLocalPersistence : S.browserSessionPersistence).catch(() => {});
     S.login().catch(() => {
     document.getElementById('err').textContent =
-      'ما زبط الدخول. افتح الصفحة من Chrome أو Safari، مش من داخل تطبيق ثاني.';
+      'Sign-in did not work. Open this page in Chrome or Safari, not inside another app.';
     });
   };
 }
 
 function askId(user) {
-  show('form', 'اكتب رقمك الجامعي', '', `
-    <form id="f"><input id="num" inputmode="numeric" autocomplete="off" aria-label="الرقم الجامعي" required>
-    <button class="primary">التالي</button></form><p id="err" class="error"></p>
-    <p class="muted">${esc(user.email)}</p>`);
+  show('form', 'Your student number', '', `
+    <form id="f"><input id="num" inputmode="numeric" autocomplete="off" aria-label="Student number" required>
+    <button class="btn main big">Continue</button></form><p id="err" class="error"></p>
+    <p class="fine">Signed in as ${esc(user.email)}</p>`);
   const err = document.getElementById('err');
   document.getElementById('f').onsubmit = async e => {
     e.preventDefault();
     err.textContent = '';
     const id = S.latinDigits(document.getElementById('num').value).replace(/\D/g, '');
-    if (!id) return err.textContent = 'اكتب الرقم بالأرقام فقط.';
+    if (!id) return err.textContent = 'Use digits only.';
     try {
       const who = await getDoc(doc(db, 'directory', id));
-      if (!who.exists()) return err.textContent = 'هذا الرقم مش موجود بأي سكشن. تأكد منه، أو راجع الدكتورة.';
+      if (!who.exists()) return err.textContent = 'This number is not in any section. Check it, or ask your instructor.';
       confirmId(user, id, who.data().name);
     } catch (e2) { offline(e2); }
   };
 }
 
 function confirmId(user, id, name) {
-  show('form', esc(name), `الرقم الجامعي ${esc(id)}. الربط بيصير مرة وحدة وما بتقدر تغيره بعدها.`, `
-    <button id="yes" class="primary">آه، هذا أنا</button>
-    <button id="no">رجوع</button><p id="err" class="error"></p>`);
+  show('form', esc(name), `Student number ${esc(id)}. You can link it once, and only your instructor can undo it.`, `
+    <button id="yes" class="btn main big">Yes, this is me</button>
+    <button id="no" class="btn big">Go back</button><p id="err" class="error"></p>`);
   document.getElementById('no').onclick = () => askId(user);
   document.getElementById('yes').onclick = async () => {
     const b = S.writeBatch(db);
@@ -81,9 +83,9 @@ function confirmId(user, id, name) {
       await b.commit();
     } catch (e) {
       if (e.code !== 'permission-denied') return offline(e);
-      return document.getElementById('err').textContent = 'هذا الرقم مربوط بحساب ثاني. راجع الدكتورة لتفكه.';
+      return document.getElementById('err').textContent = 'This number is linked to another account. Ask your instructor to unlink it.';
     }
-    // الكود اللي مسحه غالباً انتهى وهو يسجل دخوله، فنطلب مسح جديد لو ما زبط
+    // The scanned code has probably expired by now; if so, ask for a new scan
     scan ? register(id) : idle(id);
   };
 }
@@ -92,14 +94,14 @@ const nameOf = async id => (await getDoc(doc(db, 'directory', id))).data()?.name
 
 async function idle(id) {
   const name = esc(await nameOf(id));
-  show('idle', name, 'لتسجيل الحضور، امسح الكود من شاشة المختبر بكاميرا التلفون.', `
-    <form id="lab"><label>لفتح اللاب شيت، اكتب كود اللاب
-    <input id="code" inputmode="numeric" maxlength="4" autocomplete="off" required></label>
-    <button class="primary">افتح الشيت</button></form><p id="err" class="error" role="alert"></p>`);
+  show('idle', name, 'To check in, scan the code on the lab screen with your phone camera.', `
+    <form id="lab"><label>Doing the lab sheet? Enter the lab code
+    <input id="code" class="pinbox" inputmode="numeric" maxlength="4" autocomplete="off" required></label>
+    <button class="btn main big">Open lab sheet</button></form><p id="err" class="error" role="alert"></p>`);
   const go = async code => {
     try {
       const sid = /^\d{4}$/.test(code) && await sessionFromCode(code);
-      sid ? sheet(sid, id) : document.getElementById('err').textContent = 'هذا الكود مش صحيح. تأكد منه من شاشة المختبر.';
+      sid ? sheet(sid, id) : document.getElementById('err').textContent = 'That code is not right. Check it on the lab screen.';
     } catch (e) { offline(e); }
   };
   document.getElementById('lab').onsubmit = e => {
@@ -109,19 +111,19 @@ async function idle(id) {
   if (labCode) { const c = labCode; labCode = null; go(c); }
 }
 
-// بعد التسجيل: زر للشيت من نفس الجهاز
+// After check-in: go to the sheet on the same device
 async function present(session, id, title) {
-  show('ok', title, esc(await nameOf(id)), '<button id="sheet">افتح اللاب شيت</button><p id="err"></p>');
+  show('ok', title, esc(await nameOf(id)), '<button id="sheet" class="btn big">Open lab sheet</button><p id="err"></p>');
   document.getElementById('sheet').onclick = async () => {
     if (await sheetReady(session).catch(() => false)) return sheet(session, id);
-    // ممكن يكون سلّم أصلاً، أو الشيت لسا ما انفتح
+    // They may have submitted already, or the sheet is not open yet
     if ((await getDoc(doc(db, 'sessions', session, 'work', id)).catch(() => null))?.exists()) return sheet(session, id);
-    document.getElementById('err').textContent = 'الشيت مش مفتوح هلأ. لما تفتحه الدكتورة اكبس مرة ثانية.';
+    document.getElementById('err').textContent = 'The sheet is not open right now. Try again when your instructor opens it.';
   };
 }
 
 async function register(id) {
-  show('wait', 'بنسجلك...');
+  show('wait', 'Checking you in');
   const { session, token } = scan;
   scan = null;
   const device = deviceId();
@@ -131,28 +133,28 @@ async function register(id) {
   b.set(mine, { status: 'present', token, deviceId: device, at: S.serverTimestamp() });
   try {
     await b.commit();
-    return present(session, id, 'تم تسجيل حضورك');
+    return present(session, id, 'You are checked in');
   } catch (e) {
     if (e.code !== 'permission-denied') return offline(e);
   }
-  // انرفض: نعرف السبب ونحكيه للطالب
+  // Refused: find out why and tell the student
   try {
     const old = await getDoc(mine);
     if (old.exists()) return old.data().status === 'present'
-      ? present(session, id, 'إنت مسجل أصلاً')
-      : show('bad', 'ما بتقدر تسجل', 'حالتك بهذه المحاضرة عدلتها الدكتورة. راجعها.');
+      ? present(session, id, 'You are already checked in')
+      : show('bad', 'You cannot check in', 'Your instructor changed your status for this lab. Please talk to her.');
     const s = await getDoc(doc(db, 'sessions', session));
     if (!s.exists() || s.data().status !== 'open')
-      return show('bad', 'التسجيل مسكّر', 'لو إنت موجود بالمختبر، احكي للدكتورة.');
+      return show('bad', 'Check-in is closed', 'If you are in the lab, tell your instructor.');
     if (!(await getDoc(doc(db, 'sections', s.data().sectionId, 'roster', id))).exists())
-      return show('bad', 'اسمك مش بهذا السكشن', 'احكي للدكتورة.');
+      return show('bad', 'You are not in this section', 'Tell your instructor.');
     if ((await getDoc(doc(db, 'sessions', session, 'devices', device))).exists())
-      return show('bad', 'هذا الجهاز سجل طالب ثاني', 'كل جهاز بيسجل طالب واحد بالمحاضرة.');
-    show('bad', 'الكود انتهى', 'امسح الكود الجديد من شاشة المختبر.');
+      return show('bad', 'This device checked in someone else', 'Each device can check in one student per lab.');
+    show('bad', 'That code expired', 'Scan the new code on the lab screen.');
   } catch (e) { offline(e); }
 }
 
 function offline(e) {
   console.error(e);
-  show('bad', 'ما وصلنا للسيرفر', 'تأكد من النت وامسح الكود مرة ثانية.');
+  show('bad', 'No connection', 'Check your internet and scan the code again.');
 }

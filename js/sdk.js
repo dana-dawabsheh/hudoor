@@ -1,4 +1,4 @@
-// يختار بين Firebase الحقيقي ووضع التجربة، وباقي الملفات لا تعرف الفرق
+// Picks real Firebase or demo mode; the other files cannot tell the difference
 import { firebaseConfig } from './config.js';
 
 export const DEMO = !firebaseConfig.apiKey;
@@ -32,16 +32,16 @@ export const login = () => {
   return signInWithPopup(auth, provider);
 };
 
-// يمنع أي نص مكتوب من الطلاب من أن يتحول إلى كود داخل الصفحة
+// Stops text typed by students from running as code in the page
 export const esc = s => String(s ?? '').replace(/[&<>"']/g,
   c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-// يحول الأرقام العربية ٠١٢ إلى 012
+// Arabic digits to Latin digits
 export const latinDigits = s => String(s)
   .replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660)
   .replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x6F0);
 
-// نص عشوائي لا يمكن تخمينه
+// Random text that cannot be guessed
 export const randomId = (n = 16) => {
   const abc = 'abcdefghijkmnpqrstuvwxyz23456789';
   return [...crypto.getRandomValues(new Uint8Array(n))].map(b => abc[b % 32]).join('');

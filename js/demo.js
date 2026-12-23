@@ -1,6 +1,6 @@
-// وضع التجربة: يقلد Firebase داخل المتصفح نفسه (localStorage) ببيانات وهمية.
-// لا يُستخدم أبداً بعد تعبئة config.js.
-const KEY = 'hudoor-demo';
+// Demo mode: imitates Firebase inside the browser (localStorage) with made-up data.
+// Never used once config.js is filled in.
+const KEY = 'hudoor-demo-2';
 const isTeacher = location.pathname.includes('teacher');
 const load = () => JSON.parse(localStorage.getItem(KEY) || 'null') || seed();
 const listeners = new Set();
@@ -16,9 +16,9 @@ const stamp = o => Object.fromEntries(Object.entries(o).map(([k, v]) =>
 const STAMP = Symbol('ts');
 
 function seed() {
-  const names = ['ليان عودة', 'كريم منصور', 'سلمى حداد', 'يزن الخطيب', 'رنا شاهين', 'آدم زيدان', 'تالا نصار', 'عمرو قاسم'];
+  const names = ['Layan Odeh', 'Kareem Mansour', 'Salma Haddad', 'Yazan Khatib', 'Rana Shaheen', 'Adam Zaidan', 'Tala Nassar', 'Amr Qasem'];
   const d = {}, day = 864e5;
-  d['sections/demo'] = { course: 'مادة تجريبية', name: 'سكشن 1', limit: 3, createdAt: ts(1) };
+  d['sections/demo'] = { course: 'Demo course', name: 'Sunday 8:00', limit: 3, createdAt: ts(1) };
   names.forEach((name, i) => {
     const id = String(22610001 + i);
     d['directory/' + id] = { name };
@@ -26,11 +26,11 @@ function seed() {
   });
   [21, 14, 7].forEach((ago, n) => {
     const at = Date.now() - ago * day, s = 'sessions/old' + n;
-    d[s] = { sectionId: 'demo', title: 'لاب ' + (n + 1), status: 'closed', createdAt: ts(at) };
+    d[s] = { sectionId: 'demo', title: 'Lab ' + (n + 1), status: 'closed', createdAt: ts(at) };
     names.forEach((_, i) => {
       if (i === 3 || (i === 5 && n)) return;
       d[`${s}/attendance/${22610001 + i}`] = i === 6 && n === 1
-        ? { status: 'excused', note: 'تقرير طبي' } : { status: 'present', at: ts(at + i * 5000) };
+        ? { status: 'excused', note: 'Medical report' } : { status: 'present', at: ts(at + i * 5000) };
     });
   });
   localStorage.setItem(KEY, JSON.stringify(d));
@@ -77,12 +77,12 @@ export const onSnapshot = (r, cb) => {
   return () => listeners.delete(run);
 };
 
-// نفس فكرة firestore.rules بشكل مبسط
+// A simplified version of firestore.rules
 function check(d, path, value) {
   if (isTeacher) return;
   const deny = () => { throw Object.assign(new Error('denied'), { code: 'permission-denied' }); };
   const p = path.split('/');
-  // بالتجربة فقط: أي تبويب يقدر يستعمل أي رقم، حتى لو استُعمل قبل
+  // Demo only: any tab may use any number, even one used before
   if (p[0] === 'students' || p[0] === 'users') return;
   if (d[path]) deny();
   if (p[2] === 'work' && p.length === 4) {
