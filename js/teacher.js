@@ -1,5 +1,6 @@
 import * as S from './sdk.js';
 import { icon, logo, clock, plural, toast, ask } from './ui.js';
+import { saveSection, saveAll } from './export.js';
 import { sheetPage, sheetMarks, deleteSheet } from './sheet.js';
 import { TEACHER_EMAIL, QR_SECONDS, AUTO_CLOSE_MINUTES } from './config.js';
 
@@ -128,7 +129,8 @@ const crumbs = (sec, extra = '') => `<p class="crumbs"><a href="#section/${sec.i
 async function homePage() {
   drawSide();
   const [sessions, counts] = await Promise.all([all('sessions'), Promise.all(sections.map(s => all('sections', s.id, 'roster')))]);
-  app.innerHTML = `<header class="head"><h1>Sections</h1><button id="new" class="btn main">${icon('plus')}New section</button></header>
+  app.innerHTML = `<header class="head"><h1>Sections</h1><div class="row">${sections.length ? `<button id="zip" class="btn">${icon('down')}Download all reports</button>` : ''}
+      <button id="new" class="btn main">${icon('plus')}New section</button></div></header>
     ${sections.length ? `<ul class="list">${sections.map((s, i) => {
       const mine = sessions.filter(x => x.sectionId === s.id).sort(byTime), last = mine.at(-1);
       return `<li><a href="#section/${s.id}"><span class="grow"><b dir="auto">${esc(s.course)}</b><span dir="auto">${esc(s.name)}</span></span>
@@ -140,6 +142,16 @@ async function homePage() {
       <label>Section<input name="name" required placeholder="Sunday 8:00"></label>
       <label class="tiny">Absence limit<input name="limit" type="number" min="1" value="3" required></label></div>
       <button class="btn main">Create section</button></form>`;
+  if ($('zip')) $('zip').onclick = run(async () => {
+    const b = $('zip'), label = b.innerHTML;
+    b.disabled = true; b.textContent = 'Preparing files';
+    try {
+      const courses = {};
+      for (const s of sections) (courses[norm(s.course)] ??= []).push(await reportData(s));
+      await saveAll(Object.values(courses), excelDate, clock);
+      toast(`Downloaded ${plural(Object.keys(courses).length, 'course file')} in one zip.`);
+    } finally { b.disabled = false; b.innerHTML = label; }
+  });
   $('new').onclick = () => { $('add').hidden = false; $('add').querySelector('input').focus(); };
   $('add').onsubmit = run(async e => {
     e.preventDefault();
@@ -488,12 +500,36 @@ async function tally(sec) {
     }));
     const n = c => cells.filter(x => x === c).length;
     const late = n('late') + n('guestlate'), fromLate = Math.floor(late / LATES_PER_ABSENCE), total = n('absent') + fromLate;
-    return { ...s, cells, host, late, excused: n('excused'), attended: n('present') + n('guest') + late, missed: n('absent'), fromLate, total,
+    return { ...s, cells, host, late, guest: n('guest') + n('guestlate'), notes: marks.map(m => m[s.id]?.note), excused: n('excused'), attended: n('present') + n('guest') + late, missed: n('absent'), fromLate, total,
       missedLabs: done.filter((_, i) => cells[i] === 'absent').map(d => `${d.title} (${shortDate(d)})`),
       level: total >= sec.limit ? 'over' : total && total === sec.limit - 1 ? 'near' : '' };
   }));
-  return { done, rows };
+  // Head counts per lab, as they were in the room
+  const listed = new Set(roster.map(s => s.id));
+  const labs = done.map((d, i) => {
+    const n = c => roster.filter(s => (statusOf(marks[i][s.id], d) || 'absent') === c).length;
+    return { ...d, present: n('present'), late: n('late'), absent: n('absent'), excused: n('excused'),
+      guests: Object.values(marks[i]).filter(m => !listed.has(m.id) && ['present', 'late'].includes(statusOf(m, d))).length };
+  });
+  return { sec, done, rows, labs };
 }
+
+// The tally plus lab sheet marks: everything the report and the Excel files show
+async function reportData(sec) {
+  const data = await tally(sec), { done, rows, labs } = data;
+  const sheets = await Promise.all(done.map(s => sheetMarks(s.id)));
+  const away = {};
+  await Promise.all([...new Set(rows.flatMap(r => Object.values(r.host)))].map(async h => away[h] = await sheetMarks(h)));
+  for (const r of rows) {
+    // A lab the student was excused from does not count toward participation
+    const counted = sheets.map((m, i) => r.cells[i] === 'excused' ? null : r.host[i] && away[r.host[i]] || m).filter(Boolean);
+    r.got = counted.reduce((a, m) => a + (m[r.id] ?? 0), 0);
+    r.of = counted.length * 2;
+  }
+  labs.forEach((l, i) => { l.submitted = sheets[i] && Object.keys(sheets[i]).length; });
+  return { ...data, anySheet: sheets.some(Boolean) || Object.values(away).some(Boolean) };
+}
+const excelDate = s => day(s, { day: '2-digit', month: 'short', year: 'numeric' });
 
 // Each student can read one small document with their own absence count
 async function saveStanding(sec, rows) {
@@ -524,19 +560,9 @@ function warningLink(sec, r, email) {
 }
 
 async function reportTab(sec) {
-  const [{ done, rows }, linked] = await Promise.all([tally(sec), all('students')]);
+  const [data, linked] = await Promise.all([reportData(sec), all('students')]), { done, rows, anySheet } = data;
   if (!done.length) return $('body').innerHTML = '<div class="empty"><h2>Nothing to report yet</h2><p>The report starts after you close check-in for the first lab.</p></div>';
   const mail = Object.fromEntries(linked.map(s => [s.id, s.email]));
-  const sheets = await Promise.all(done.map(s => sheetMarks(s.id)));
-  const away = {};
-  await Promise.all([...new Set(rows.flatMap(r => Object.values(r.host)))].map(async h => away[h] = await sheetMarks(h)));
-  const anySheet = sheets.some(Boolean) || Object.values(away).some(Boolean);
-  for (const r of rows) {
-    // A lab the student was excused from does not count toward participation
-    const counted = sheets.map((m, i) => r.cells[i] === 'excused' ? null : r.host[i] && away[r.host[i]] || m).filter(Boolean);
-    r.got = counted.reduce((a, m) => a + (m[r.id] ?? 0), 0);
-    r.of = counted.length * 2;
-  }
   saveStanding(sec, rows).catch(console.error);
   const over = rows.filter(r => r.level === 'over'), near = rows.filter(r => r.level === 'near');
   const names = l => `<ul>${l.map(r => `<li><bdi>${esc(r.name)}</bdi>${mail[r.id]
@@ -556,18 +582,5 @@ async function reportTab(sec) {
         <td class="c">${r.late}</td>${anySheet ? `<td class="c">${r.got}/${r.of}</td>` : ''}
         <td class="total"><b>${r.total}</b> of ${sec.limit}${r.fromLate ? `<span>${r.fromLate} from lates</span>` : ''}</td></tr>`).join('')}
     </tbody></table></div>`;
-  $('xls').onclick = run(async () => {
-    if (!window.XLSX) await new Promise((ok, no) => {
-      const s = document.createElement('script');
-      s.src = 'vendor/xlsx.full.min.js'; s.onload = ok; s.onerror = no; document.head.append(s);
-    });
-    const ws = XLSX.utils.aoa_to_sheet([
-      ['Student number', 'Name', ...done.map(s => `${s.title} (${day(s, { day: '2-digit', month: 'short', year: 'numeric' })})`),
-        'Attended', 'Lates', 'Missed', 'Absences from lates', 'Total absences', 'Excused', 'Lab sheet marks', 'Out of'],
-      ...rows.map(r => [r.id, r.name, ...r.cells.map(c => LETTER[c]), r.attended, r.late, r.missed, r.fromLate, r.total, r.excused, r.got, r.of])]);
-    ws['!cols'] = [{ wch: 16 }, { wch: 28 }, ...done.map(() => ({ wch: 20 })), ...[10, 8, 8, 20, 15, 9, 16, 8].map(wch => ({ wch }))];
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Attendance');
-    XLSX.writeFile(wb, `Attendance ${sec.course} ${sec.name}.xlsx`.replace(/[\\/:*?"<>|]/g, '-'));
-  });
+  $('xls').onclick = run(() => saveSection(data, excelDate, clock));
 }
