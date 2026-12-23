@@ -6,7 +6,7 @@ service cloud.firestore {
     function isTeacher() {
       return request.auth != null
         && request.auth.token.email_verified == true
-        && request.auth.token.email == 'your-email@gmail.com';
+        && request.auth.token.email == 'itsdon120@gmail.com';
     }
     function signedIn() { return request.auth != null; }
 
