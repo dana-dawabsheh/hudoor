@@ -1,0 +1,91 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // غيّري الإيميل هنا لإيميلك (نفس الموجود في js/config.js)
+    function isTeacher() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'your-email@gmail.com';
+    }
+    function signedIn() { return request.auth != null; }
+
+    // الرقم الجامعي المربوط بحساب هذا الشخص
+    function myId() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.studentId;
+    }
+
+    // دليل الأسماء: الطالب يقدر يفتح رقم واحد بس، مش القائمة كلها
+    match /directory/{studentId} {
+      allow get: if signedIn();
+      allow list, write: if isTeacher();
+    }
+
+    // ربط الحساب بالرقم: مرة وحدة، والطالب ما يقدر يغيره
+    match /users/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['studentId'])
+        && getAfter(/databases/$(database)/documents/students/$(request.resource.data.studentId)).data.uid == uid;
+      allow read, write: if isTeacher();
+    }
+    match /students/{studentId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'email'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && exists(/databases/$(database)/documents/directory/$(studentId))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.studentId == studentId;
+      allow read, write: if isTeacher();
+    }
+
+    match /sections/{sectionId} {
+      allow read, write: if isTeacher();
+      match /roster/{studentId} {
+        allow get: if signedIn() && myId() == studentId;
+        allow read, write: if isTeacher();
+      }
+    }
+
+    match /sessions/{sessionId} {
+      allow get: if signedIn();
+      allow read, write: if isTeacher();
+
+      // أكواد الشاشة: ما حدا بيقرأها غيرك
+      match /tokens/{token} {
+        allow create: if isTeacher() && request.resource.data.createdAt == request.time;
+        allow read, delete: if isTeacher();
+      }
+
+      // جهاز واحد = طالب واحد في كل محاضرة
+      match /devices/{deviceId} {
+        allow get: if signedIn();
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['studentId'])
+          && request.resource.data.studentId == myId()
+          && getAfter(/databases/$(database)/documents/sessions/$(sessionId)/attendance/$(myId())).data.deviceId == deviceId;
+        allow read, write: if isTeacher();
+      }
+
+      match /attendance/{studentId} {
+        allow get: if signedIn() && myId() == studentId;
+        // create فقط: اللي شلتيه من القائمة ما بيقدر يرجع يسجل
+        allow create: if signedIn()
+          && myId() == studentId
+          && request.resource.data.keys().hasOnly(['status', 'token', 'deviceId', 'at'])
+          && request.resource.data.status == 'present'
+          && request.resource.data.at == request.time
+          && sessionOpenFor(sessionId, studentId)
+          && request.time < get(/databases/$(database)/documents/sessions/$(sessionId)/tokens/$(request.resource.data.token)).data.createdAt + duration.value(12, 's')
+          && getAfter(/databases/$(database)/documents/sessions/$(sessionId)/devices/$(request.resource.data.deviceId)).data.studentId == studentId;
+        allow read, write: if isTeacher();
+      }
+    }
+
+    function sessionOpenFor(sessionId, studentId) {
+      let s = get(/databases/$(database)/documents/sessions/$(sessionId)).data;
+      return s.status == 'open'
+        && exists(/databases/$(database)/documents/sections/$(s.sectionId)/roster/$(studentId));
+    }
+  }
+}

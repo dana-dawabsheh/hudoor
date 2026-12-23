@@ -1,0 +1,65 @@
+/* دفتر الحضور: ورق أبيض، حبر كحلي، صح أخضر، قلم أحمر، وهايلايتر للي لسا مسجل */
+:root { --ink:#16264c; --soft:#5b6785; --line:#cbd5ea; --paper:#fff; --desk:#eef2fa;
+  --green:#0f6b45; --red:#bd2434; --mark:#ffe873; }
+* { box-sizing:border-box }
+body { margin:0; background:var(--paper); color:var(--ink); font:400 16px/1.7 'Readex Pro',Tahoma,sans-serif }
+h1 { font-size:1.75rem; line-height:1.35; font-weight:700; margin:0 0 1rem }
+h2 { font-size:1.15rem; font-weight:700; margin:0 0 .6rem }
+small { font-weight:400; color:var(--soft); font-size:.65em }
+a { color:inherit; text-underline-offset:4px }
+.muted { color:var(--soft) } .error { color:var(--red); min-height:0; margin:.6rem 0 }
+.num,.ltr { direction:ltr; unicode-bidi:isolate; font-variant-numeric:tabular-nums }
+button,.button { font:500 .95rem 'Readex Pro',Tahoma,sans-serif; color:var(--ink); background:#fff; border:1px solid var(--soft);
+  border-radius:4px; padding:.45rem .9rem; cursor:pointer; text-decoration:none; display:inline-block }
+button:hover,.button:hover { background:var(--desk) }
+.primary { background:var(--ink); color:#fff; border-color:var(--ink) } .primary:hover { background:#25396b }
+.quiet { border-color:transparent; color:var(--soft) }
+:focus-visible { outline:3px solid var(--mark); outline-offset:1px; box-shadow:0 0 0 2px var(--ink) }
+input,textarea { font:inherit; color:inherit; width:100%; padding:.5rem .7rem; border:1px solid var(--soft); border-radius:4px; background:#fff }
+label { display:block; color:var(--soft); font-size:.9rem } label input,label textarea { color:var(--ink); font-size:1rem; margin-top:.2rem }
+
+/* الدكتورة */
+#bar { display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:.7rem 1.5rem; background:var(--ink); color:#fff }
+#bar:empty { display:none } .brand { font-weight:700; text-decoration:none } #bar .quiet { color:#fff; background:none }
+.demo { background:var(--mark); color:var(--ink); padding:.1rem .7rem; font-size:.85rem }
+.teacher main { max-width:1120px; margin:0 auto; padding:2rem 1.5rem 5rem }
+.login { max-width:24rem; margin:18vh auto }
+nav { display:flex; gap:1.6rem; border-bottom:1px solid var(--line); margin-bottom:1.6rem }
+nav a { text-decoration:none; color:var(--soft); padding:.4rem 0 } nav a[aria-current] { color:var(--ink); font-weight:700; border-bottom:3px solid var(--ink) }
+.rows { list-style:none; padding:0; margin:0 0 2.5rem; border-top:1px solid var(--line) }
+.rows a { display:flex; gap:1.2rem; align-items:baseline; padding:.85rem .5rem; border-bottom:1px solid var(--line); text-decoration:none }
+.rows a:hover { background:var(--desk) } .rows span { color:var(--soft) } .rows .tag { background:var(--mark); color:var(--ink); padding:0 .6rem }
+.inline { display:flex; flex-wrap:wrap; gap:.9rem; align-items:end; margin-bottom:2rem } .inline h2 { width:100%; margin:0 }
+.inline label { flex:1 1 11rem; max-width:20rem }
+#import { max-width:40rem; margin-top:2.5rem } #import button { margin-top:.8rem }
+table { width:100%; border-collapse:collapse } th { text-align:start; font-weight:500; color:var(--soft); font-size:.9rem }
+td,th { padding:.55rem .5rem; border-bottom:1px solid var(--line) }
+.acts { white-space:nowrap; text-align:end } td.acts button { padding:.25rem .7rem; font-size:.85rem }
+.session { display:grid; grid-template-columns:minmax(280px,24rem) 1fr; gap:2.5rem; align-items:start }
+#screen { position:sticky; top:1rem } #qr svg { display:block; width:100%; height:auto } #qr { aspect-ratio:1; border:1px solid var(--line) }
+.track { height:6px; background:var(--desk); margin-top:.6rem } .track i { display:block; height:100%; background:var(--ink); transform-origin:right; animation:beat var(--s) linear forwards }
+@keyframes beat { to { transform:scaleX(0) } }
+.sofar { margin:.4rem 0 .8rem; font-size:1.1rem } .sofar b { font-size:2.6rem; line-height:1.2 }
+#screen .acts { text-align:start; display:flex; flex-wrap:wrap; gap:.5rem }
+.live .num,.grid .num { display:block; color:var(--soft); font-size:.8rem; text-align:right }
+.live .present .state { color:var(--green); font-weight:700 } .live .removed .state { color:var(--red); font-weight:700 }
+.live .none .state { color:var(--soft) } .live .state .muted { display:block; font-weight:400; font-size:.85rem }
+.live .present:first-child { background:linear-gradient(var(--mark),var(--mark)) }
+.foot { display:flex; justify-content:space-between; margin-top:1.5rem }
+/* عرض المختبر: الكود والعدد بس، بدون أسماء */
+.wide #bar,.wide h1,.wide .session>section { display:none } .wide main { max-width:none; padding:1.5rem }
+.wide .session { display:block } .wide #screen { position:static; width:min(94vw,calc(100vh - 13.5rem)); margin:0 auto }
+.scroll { overflow-x:auto } .grid td,.grid th { border:1px solid var(--line) } .grid th small { display:block; font-size:.8rem }
+.grid .c { text-align:center; font-weight:700 } .grid .c-غ { color:var(--red) } .grid .c-ح { color:var(--green) }
+.key { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem } .key button { margin-inline-start:auto } .key b { margin-inline-start:.8rem }
+.key .c-غ { color:var(--red) } .key .c-ح { color:var(--green) }
+.total span { display:block; font-size:.8rem } .near .total { background:var(--mark) } .over .total { background:var(--red); color:#fff }
+#toast { position:fixed; bottom:1.2rem; inset-inline:1rem; margin:auto; width:fit-content; max-width:92vw; background:var(--ink); color:#fff; padding:.6rem 1.2rem; border-radius:4px; visibility:hidden } #toast.on { visibility:visible }
+
+/* الطالب: الشاشة كلها بتحكي النتيجة */
+.student { min-height:100vh; display:grid; place-items:center; padding:1.5rem }
+.student main { width:100%; max-width:22rem; text-align:center } .student h1 { font-size:2rem; margin-bottom:.5rem }
+.student button { width:100%; padding:.8rem; margin-top:.8rem } .student input { font-size:1.5rem; text-align:center; direction:ltr }
+.student[data-state=ok] { background:var(--green); color:#fff } .student[data-state=bad] { background:var(--red); color:#fff }
+@media (max-width:760px) { .session { grid-template-columns:1fr } #screen { position:static } .teacher main { padding:1.2rem 1rem 4rem } td.acts { white-space:normal } }
+@media (prefers-reduced-motion:reduce) { .track i { animation-timing-function:steps(4) } }
