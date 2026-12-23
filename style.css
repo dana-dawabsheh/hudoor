@@ -43,7 +43,7 @@ td,th { padding:.55rem .5rem; border-bottom:1px solid var(--line) }
 #screen .acts { text-align:start; display:flex; flex-wrap:wrap; gap:.5rem }
 .live .num,.grid .num { display:block; color:var(--soft); font-size:.8rem; text-align:right }
 .live .present .state { color:var(--green); font-weight:700 } .live .removed .state { color:var(--red); font-weight:700 }
-.live .late { color:var(--late) } .live .state .num { display:inline; font-weight:400; margin-inline-start:.4rem }
+.live .late { color:var(--late) } .live .state .num { display:inline; font-weight:400; margin:0 .4rem }
 .live .none .state { color:var(--soft) } .live .state .muted { display:block; font-weight:400; font-size:.85rem }
 .live .present:first-child { background:linear-gradient(var(--mark),var(--mark)) }
 .foot { display:flex; justify-content:space-between; margin-top:1.5rem }
@@ -64,3 +64,22 @@ td,th { padding:.55rem .5rem; border-bottom:1px solid var(--line) }
 .student[data-state=ok] { background:var(--green); color:#fff } .student[data-state=bad] { background:var(--red); color:#fff }
 @media (max-width:760px) { .session { grid-template-columns:1fr } #screen { position:static } .teacher main { padding:1.2rem 1rem 4rem } td.acts { white-space:normal } }
 @media (prefers-reduced-motion:reduce) { .track i { animation-timing-function:steps(4) } }
+
+/* اللاب شيت */
+select { font:inherit; color:var(--ink); padding:.45rem .6rem; border:1px solid var(--soft); border-radius:4px; background:#fff; max-width:100% }
+.gap { margin-top:2.2rem } .short { max-width:20rem; margin:.8rem 0 } .short select { display:block; width:100% }
+.acts.start { text-align:start; display:flex; flex-wrap:wrap; gap:.5rem; margin-top:1rem }
+#ed { max-width:46rem } .teacher .q { border-inline-start:3px solid var(--line); padding-inline-start:1rem; margin-bottom:1.6rem }
+fieldset { border:0; padding:0; margin:1rem 0 } legend { color:var(--soft); font-size:.9rem; padding:0 }
+.opt { display:flex; gap:.7rem; align-items:center; margin:.5rem 0 } .opt [type=radio],.choice input { width:1.2rem; height:1.2rem; flex:none }
+.codebox { border:1px solid var(--line); padding:1rem 1.3rem; margin-bottom:2rem } .codebox p { margin:.2rem 0 }
+.code { font-size:3.6rem; line-height:1.15; letter-spacing:.12em; direction:ltr; unicode-bidi:isolate }
+.mark { display:flex; gap:.5rem; align-items:center } .answers { background:var(--desk) } .live .state .late { display:block; font-weight:400; font-size:.85rem }
+pre { background:#fff; border:1px solid var(--line); padding:.8rem; margin:.3rem 0 1.2rem; white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.6 Consolas,Menlo,monospace }
+.answers img,.student img { max-width:100%; border:1px solid var(--line) } .answers p,.ask { white-space:pre-wrap }
+.student[data-state=sheet] main { max-width:46rem; text-align:start } .student .q { margin:1.8rem 0 } .student label { color:inherit }
+.student textarea { direction:ltr; text-align:left; font:15px/1.6 Consolas,Menlo,monospace; font-size:16px } .student .error { text-align:center }
+.choice { display:flex; gap:.8rem; align-items:center; border:1px solid var(--soft); border-radius:4px; padding:.8rem 1rem; margin:.6rem 0; font-size:1rem; cursor:pointer }
+.choice:has(:checked) { background:var(--mark) } .student .choice input { font-size:1rem }
+.student .bye { background:none; border-color:transparent; color:inherit; font-weight:400; text-decoration:underline; margin-top:1.5rem }
+.student[data-state=sheet] [type=file] { font-size:1rem; text-align:start }

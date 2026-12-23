@@ -47,9 +47,60 @@ service cloud.firestore {
       }
     }
 
+    // كود اللاب من 4 أرقام: بيدل على المحاضرة بس
+    match /codes/{code} {
+      allow get: if signedIn();
+      allow read, write: if isTeacher();
+    }
+
     match /sessions/{sessionId} {
       allow get: if signedIn();
       allow read, write: if isTeacher();
+
+      function here() {
+        return get(/databases/$(database)/documents/sessions/$(sessionId)/attendance/$(myId())).data.status == 'present';
+      }
+      function sheetOpen() {
+        let s = get(/databases/$(database)/documents/sessions/$(sessionId)/sheet/main).data;
+        return s.status == 'open' && request.time < s.openedAt + duration.value(s.minutes, 'm');
+      }
+
+      // الأسئلة للحاضرين بس، وسؤال الفحص بعد التسليم، والجواب الصح (key) إلك بس
+      match /sheet/{part} {
+        allow get: if signedIn() && (
+          (part == 'main' && here() && resource.data.status != 'draft')
+          || (part == 'check' && exists(/databases/$(database)/documents/sessions/$(sessionId)/work/$(myId()))));
+        allow read, write: if isTeacher();
+      }
+
+      // التسليم مرة وحدة: create بدون update
+      match /work/{studentId} {
+        allow get: if signedIn() && myId() == studentId;
+        allow create: if signedIn() && myId() == studentId && here() && sheetOpen()
+          && request.resource.data.keys().hasOnly(['answers', 'at'])
+          && request.resource.data.at == request.time
+          && request.resource.data.answers is map;
+        allow read, write: if isTeacher();
+
+        match /images/{q} {
+          allow create: if signedIn() && myId() == studentId && here() && sheetOpen()
+            && !exists(/databases/$(database)/documents/sessions/$(sessionId)/work/$(studentId))
+            && request.resource.data.keys().hasOnly(['data'])
+            && request.resource.data.data is string
+            && request.resource.data.data.size() < 900000;
+          allow read, write: if isTeacher();
+        }
+      }
+
+      match /checks/{studentId} {
+        allow get: if signedIn() && myId() == studentId;
+        allow create: if signedIn() && myId() == studentId
+          && request.resource.data.keys().hasOnly(['choice', 'at'])
+          && request.resource.data.choice is int
+          && request.resource.data.at == request.time
+          && request.time < get(/databases/$(database)/documents/sessions/$(sessionId)/work/$(studentId)).data.at + duration.value(10, 'm');
+        allow read, write: if isTeacher();
+      }
 
       // أكواد الشاشة: ما حدا بيقرأها غيرك
       match /tokens/{token} {
