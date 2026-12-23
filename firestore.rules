@@ -47,6 +47,12 @@ service cloud.firestore {
       }
     }
 
+    // ملخص غيابات الطالب: كل طالب بيشوف تبعه بس
+    match /standing/{studentId} {
+      allow get: if signedIn() && myId() == studentId;
+      allow read, write: if isTeacher();
+    }
+
     // كود اللاب من 4 أرقام: بيدل على المحاضرة بس
     match /codes/{code} {
       allow get: if signedIn();

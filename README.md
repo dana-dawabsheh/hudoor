@@ -19,6 +19,8 @@ Attendance and lab sheets for university lab sections. Students check in by scan
 
 **Report**
 - Every lab in one grid, warnings before the absence limit, and an Excel export.
+- A ready warning email for students near the limit, opened in Gmail for the instructor to review and send.
+- Students see their own absence count on their page and when they check in.
 
 ![Live class list](docs/lab.png)
 ![Section report](docs/report.png)
