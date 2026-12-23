@@ -145,6 +145,13 @@ export function parseRoster(text) {
   return { good, bad };
 }
 
+// دليل الأسماء بيقدر يقرأه أي حدا بيعرف الرقم، فبنحط فيه الاسم الأول بس.
+// "عبد الرحمن" و"أبو ..." بينحسبوا اسم واحد.
+export const firstName = name => {
+  const w = name.split(' ');
+  return w.slice(0, /^(عبد|أبو|ابو|abd|abdul|abdel|abu)$/i.test(w[0]) ? 2 : 1).join(' ');
+};
+
 async function studentsTab(sec) {
   const [roster, linked] = await Promise.all([all('sections', sec.id, 'roster'), all('students')]);
   const link = Object.fromEntries(linked.map(s => [s.id, s]));
@@ -165,7 +172,7 @@ async function studentsTab(sec) {
     for (let i = 0; i < good.length; i += 200) {
       const b = S.writeBatch(db);
       good.slice(i, i + 200).forEach(s => {
-        b.set(doc(db, 'directory', s.id), { name: s.name });
+        b.set(doc(db, 'directory', s.id), { name: firstName(s.name) });
         b.set(doc(db, 'sections', sec.id, 'roster', s.id), { name: s.name });
       });
       await b.commit();
