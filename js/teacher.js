@@ -3,6 +3,8 @@ import { TEACHER_EMAIL, QR_SECONDS, AUTO_CLOSE_MINUTES } from './config.js';
 
 // بعد كم دقيقة من "ابدئي الحضور" ينحسب الطالب متأخر
 const LATE_MINUTES = 10;
+// كل كم تأخير ينحسبوا غياب واحد
+const LATES_PER_ABSENCE = 3;
 
 const { db, auth, doc, collection, getDocs, onSnapshot, esc } = S;
 
@@ -327,17 +329,19 @@ async function reportTab(sec) {
     const cells = marks.map((m, i) => isLate(m[s.id], done[i]) ? 'م'
       : { present: 'ح', excused: 'ع' }[m[s.id]?.status] || 'غ');
     const n = c => cells.filter(x => x === c).length;
-    return { ...s, cells, present: n('ح') + n('م'), late: n('م'), absent: n('غ'), excused: n('ع') };
+    const fromLate = Math.floor(n('م') / LATES_PER_ABSENCE);
+    return { ...s, cells, fromLate, total: n('غ') + fromLate, present: n('ح') + n('م'), late: n('م'), absent: n('غ'), excused: n('ع') };
   });
-  const level = r => r.absent >= sec.limit ? 'over' : r.absent === sec.limit - 1 && r.absent ? 'near' : '';
-  $('body').innerHTML = `<p class="key"><b class="c-ح">ح</b> حاضر <b class="c-م">م</b> متأخر، بينحسب حاضر <b class="c-غ">غ</b> غايب <b class="c-ع">ع</b> عذر، ما بينحسب غياب
+  const level = r => r.total >= sec.limit ? 'over' : r.total === sec.limit - 1 && r.total ? 'near' : '';
+  $('body').innerHTML = `<p class="key"><b class="c-ح">ح</b> حاضر <b class="c-م">م</b> متأخر، كل ${LATES_PER_ABSENCE} بغياب <b class="c-غ">غ</b> غايب <b class="c-ع">ع</b> عذر، ما بينحسب غياب
       <button id="xls" class="primary">نزّلي Excel</button></p>
     <div class="scroll"><table class="grid"><thead><tr><th>الطالب</th>
       ${done.map(s => `<th><a href="#session/${s.id}">${esc(s.title)}</a><small>${dateOf(s)}</small></th>`).join('')}
       <th>التأخير</th><th>الغياب</th></tr></thead><tbody>
       ${rows.map(r => `<tr class="${level(r)}"><td>${esc(r.name)}<span class="num">${esc(r.id)}</span></td>
         ${r.cells.map(c => `<td class="c c-${c}">${c}</td>`).join('')}
-        <td class="c">${r.late}</td><td class="total">${r.absent} من ${sec.limit}
+        <td class="c">${r.late}</td><td class="total">${r.total} من ${sec.limit}
+        ${r.fromLate ? `<span>منها ${r.fromLate} من التأخير</span>` : ''}
         ${level(r) === 'over' ? '<span>وصل الحد</span>' : level(r) === 'near' ? '<span>باقي غياب واحد</span>' : ''}</td></tr>`).join('')}
     </tbody></table></div>`;
   $('xls').onclick = run(async () => {
@@ -346,9 +350,9 @@ async function reportTab(sec) {
       s.src = 'vendor/xlsx.full.min.js'; s.onload = ok; s.onerror = no; document.head.append(s);
     });
     const ws = XLSX.utils.aoa_to_sheet([
-      ['الرقم الجامعي', 'الاسم', ...done.map(s => `${s.title} (${fullDate(s)})`), 'حضور', 'منها تأخير', 'غياب', 'عذر'],
-      ...rows.map(r => [r.id, r.name, ...r.cells, r.present, r.late, r.absent, r.excused])]);
-    ws['!cols'] = [{ wch: 15 }, { wch: 26 }, ...done.map(() => ({ wch: 26 })), { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 8 }];
+      ['الرقم الجامعي', 'الاسم', ...done.map(s => `${s.title} (${fullDate(s)})`), 'حضور', 'منها تأخير', 'غياب', 'غياب من التأخير', 'مجموع الغياب', 'عذر'],
+      ...rows.map(r => [r.id, r.name, ...r.cells, r.present, r.late, r.absent, r.fromLate, r.total, r.excused])]);
+    ws['!cols'] = [{ wch: 15 }, { wch: 26 }, ...done.map(() => ({ wch: 26 })), { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 16 }, { wch: 14 }, { wch: 8 }];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'الحضور');
     wb.Workbook = { Views: [{ RTL: true }] };
