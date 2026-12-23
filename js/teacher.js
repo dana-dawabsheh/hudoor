@@ -254,7 +254,7 @@ async function sessionPage(id) {
       if ($('try')) $('try').href = url.href;
       $('qrerr').textContent = '';
       live.push(token);
-      while (live.length > 5) dropToken(live.shift());
+      while (live.length > (S.DEMO ? 30 : 5)) dropToken(live.shift());
     } catch (e) {
       console.error(e);
       $('qr').innerHTML = '';

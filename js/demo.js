@@ -80,11 +80,13 @@ export const onSnapshot = (r, cb) => {
 function check(d, path, value) {
   if (isTeacher) return;
   const deny = () => { throw Object.assign(new Error('denied'), { code: 'permission-denied' }); };
-  if (d[path]) deny();
   const p = path.split('/');
+  // بالتجربة فقط: أي تبويب يقدر يستعمل أي رقم، حتى لو استُعمل قبل
+  if (p[0] === 'students' || p[0] === 'users') return;
+  if (d[path]) deny();
   if (p[2] === 'attendance') {
     const s = d['sessions/' + p[1]], t = d[`sessions/${p[1]}/tokens/${value.token}`];
-    if (!s || s.status !== 'open' || !t || Date.now() > t.createdAt.__ts + 12000) deny();
+    if (!s || s.status !== 'open' || !t || Date.now() > t.createdAt.__ts + 12000 * 10) deny();
     if (!d[`sections/${s.sectionId}/roster/${p[3]}`]) deny();
     if (d['users/' + uid()]?.studentId !== p[3]) deny();
   }
