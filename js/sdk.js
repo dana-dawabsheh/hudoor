@@ -22,7 +22,8 @@ export const db = sdk.getFirestore(app);
 export const {
   onAuthStateChanged, signInWithPopup, signOut, GoogleAuthProvider,
   collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
-  onSnapshot, writeBatch, serverTimestamp
+  onSnapshot, writeBatch, serverTimestamp,
+  setPersistence, browserSessionPersistence, browserLocalPersistence
 } = sdk;
 
 export const login = () => {

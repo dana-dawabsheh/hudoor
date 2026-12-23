@@ -1,4 +1,5 @@
 import * as S from './sdk.js';
+import { sheetPage, sheetMarks, deleteSheet } from './sheet.js';
 import { TEACHER_EMAIL, QR_SECONDS, AUTO_CLOSE_MINUTES } from './config.js';
 
 // بعد كم دقيقة من "ابدئي الحضور" ينحسب الطالب متأخر
@@ -67,6 +68,7 @@ const route = run(async () => {
   const [page, id, tab] = location.hash.slice(1).split('/');
   if (page === 'section') await sectionPage(id, tab || 'labs');
   else if (page === 'session') await sessionPage(id);
+  else if (page === 'sheet') await sheetPage(id, { app, run, toast, cleanup, clock, byName, fullDate });
   else await homePage();
 });
 
@@ -208,7 +210,7 @@ async function sessionPage(id) {
   app.innerHTML = `<h1>${esc(session.title)} <small>${fullDate(session)}، بدأ ${clock(session.createdAt)}</small></h1>
     <div class="session">
       <aside id="screen"></aside>
-      <section><h2 id="count"></h2><table class="live"><tbody id="list"></tbody></table>
+      <section><p><a class="button primary" href="#sheet/${id}">اللاب شيت</a></p><h2 id="count"></h2><table class="live"><tbody id="list"></tbody></table>
       <p class="foot"><a href="${back}">رجوع للسكشن</a><button id="del" class="quiet">احذفي اللاب كله</button></p></section>
     </div>`;
 
@@ -251,6 +253,7 @@ async function sessionPage(id) {
   $('del').onclick = run(async () => {
     if (!confirm('بينحذف اللاب وكل حضوره، وما بيرجع. متأكدة؟')) return;
     leave();
+    await deleteSheet(id);
     for (const sub of ['attendance', 'devices', 'tokens'])
       for (const d of await all('sessions', id, sub)) await S.deleteDoc(doc(db, 'sessions', id, sub, d.id));
     await S.deleteDoc(doc(db, 'sessions', id));
@@ -287,9 +290,11 @@ async function sessionPage(id) {
       $('qrerr').textContent = 'الكود واقف: ما في اتصال بالسيرفر. بنحاول كمان مرة.';
     }
   }
-  const stopQR = () => { clearInterval(timer); timer = null; live.forEach(dropToken); live = []; };
+  let gone = false;                     // صارت true لما نترك الصفحة
+  const stopQR = () => { clearInterval(timer); timer = null; live.splice(0).forEach(dropToken); };
 
   function drawScreen() {
+    if (gone) return;
     const open = session.status === 'open';
     if (!open) {
       stopQR();
@@ -313,7 +318,7 @@ async function sessionPage(id) {
     }
   }
   const lost = e => { console.error(e); toast('انقطع التحديث المباشر. حدّثي الصفحة.'); };
-  cleanup.push(stopQR, () => document.body.classList.remove('wide'),
+  cleanup.push(() => { gone = true; stopQR(); }, () => document.body.classList.remove('wide'),
     onSnapshot(doc(db, 'sessions', id), s => {
       if (!s.exists()) return;
       session = { id, ...s.data() }; drawScreen(); drawList();
@@ -330,6 +335,7 @@ async function reportTab(sec) {
   const done = sessions.filter(s => s.status === 'closed');
   const marks = await Promise.all(done.map(async s =>
     Object.fromEntries((await all('sessions', s.id, 'attendance')).map(a => [a.id, a]))));
+  const sheets = await Promise.all(done.map(s => sheetMarks(s.id)));
   if (!done.length) return $('body').innerHTML = '<p class="muted">التقرير بيظهر بعد ما تسكّري أول لاب.</p>';
 
   const rows = roster.map(s => {
@@ -337,17 +343,20 @@ async function reportTab(sec) {
       : { present: 'ح', excused: 'ع' }[m[s.id]?.status] || 'غ');
     const n = c => cells.filter(x => x === c).length;
     const fromLate = Math.floor(n('م') / LATES_PER_ABSENCE);
-    return { ...s, cells, fromLate, total: n('غ') + fromLate, present: n('ح') + n('م'), late: n('م'), absent: n('غ'), excused: n('ع') };
+    // اللاب اللي عنده فيه عذر ما بينحسب عليه
+    const counted = sheets.map((m, i) => m && cells[i] !== 'ع' ? m : null).filter(Boolean);
+    const got = counted.reduce((a, m) => a + (m[s.id] ?? 0), 0);
+    return { ...s, cells, got, of: counted.length * 2, fromLate, total: n('غ') + fromLate, present: n('ح') + n('م'), late: n('م'), absent: n('غ'), excused: n('ع') };
   });
   const level = r => r.total >= sec.limit ? 'over' : r.total === sec.limit - 1 && r.total ? 'near' : '';
   $('body').innerHTML = `<p class="key"><b class="c-ح">ح</b> حاضر <b class="c-م">م</b> متأخر، كل ${LATES_PER_ABSENCE} بغياب <b class="c-غ">غ</b> غايب <b class="c-ع">ع</b> عذر، ما بينحسب غياب
       <button id="xls" class="primary">نزّلي Excel</button></p>
     <div class="scroll"><table class="grid"><thead><tr><th>الطالب</th>
       ${done.map(s => `<th><a href="#session/${s.id}">${esc(s.title)}</a><small>${dateOf(s)}</small></th>`).join('')}
-      <th>التأخير</th><th>الغياب</th></tr></thead><tbody>
+      <th>التأخير</th>${sheets.some(Boolean) ? '<th>المشاركة</th>' : ''}<th>الغياب</th></tr></thead><tbody>
       ${rows.map(r => `<tr class="${level(r)}"><td>${esc(r.name)}<span class="num">${esc(r.id)}</span></td>
         ${r.cells.map(c => `<td class="c c-${c}">${c}</td>`).join('')}
-        <td class="c">${r.late}</td><td class="total">${r.total} من ${sec.limit}
+        <td class="c">${r.late}</td>${sheets.some(Boolean) ? `<td class="c">${r.got} من ${r.of}</td>` : ''}<td class="total">${r.total} من ${sec.limit}
         ${r.fromLate ? `<span>منها ${r.fromLate} من التأخير</span>` : ''}
         ${level(r) === 'over' ? '<span>وصل الحد</span>' : level(r) === 'near' ? '<span>باقي غياب واحد</span>' : ''}</td></tr>`).join('')}
     </tbody></table></div>`;
@@ -357,8 +366,8 @@ async function reportTab(sec) {
       s.src = 'vendor/xlsx.full.min.js'; s.onload = ok; s.onerror = no; document.head.append(s);
     });
     const ws = XLSX.utils.aoa_to_sheet([
-      ['الرقم الجامعي', 'الاسم', ...done.map(s => `${s.title} (${fullDate(s)})`), 'حضور', 'منها تأخير', 'غياب', 'غياب من التأخير', 'مجموع الغياب', 'عذر'],
-      ...rows.map(r => [r.id, r.name, ...r.cells, r.present, r.late, r.absent, r.fromLate, r.total, r.excused])]);
+      ['الرقم الجامعي', 'الاسم', ...done.map(s => `${s.title} (${fullDate(s)})`), 'حضور', 'منها تأخير', 'غياب', 'غياب من التأخير', 'مجموع الغياب', 'عذر', 'المشاركة', 'المشاركة من'],
+      ...rows.map(r => [r.id, r.name, ...r.cells, r.present, r.late, r.absent, r.fromLate, r.total, r.excused, r.got, r.of])]);
     ws['!cols'] = [{ wch: 15 }, { wch: 26 }, ...done.map(() => ({ wch: 26 })), { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 16 }, { wch: 14 }, { wch: 8 }];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'الحضور');

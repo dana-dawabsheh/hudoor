@@ -1,4 +1,5 @@
 import * as S from './sdk.js';
+import { sessionFromCode, sheetReady, openSheet } from './sheet-student.js';
 const { db, auth, doc, getDoc, esc } = S;
 const app = document.getElementById('app');
 
@@ -6,6 +7,7 @@ const app = document.getElementById('app');
 //    لو الطالب نسخ اللينك بعدها، بينسخ صفحة فاضية من الكود.
 const params = new URLSearchParams(location.search);
 let scan = params.get('s') ? { session: params.get('s'), token: params.get('t') || '-' } : null;
+let labCode = params.get('lab');
 history.replaceState(null, '', location.pathname);
 
 // رقم ثابت لهذا الجهاز، عشان ما يسجل لأكثر من طالب بنفس المحاضرة
@@ -17,8 +19,12 @@ function deviceId() {
 
 const show = (kind, title, text = '', extra = '') => {
   document.body.dataset.state = kind;
-  app.innerHTML = `<h1>${title}</h1>${text && `<p>${text}</p>`}${extra}`;
+  app.innerHTML = `<h1>${title}</h1>${text && `<p>${text}</p>`}${extra}
+    ${auth.currentUser && kind !== 'wait' ? '<button id="bye" class="bye">خروج من الحساب</button>' : ''}`;
+  const bye = document.getElementById('bye');
+  if (bye) bye.onclick = () => S.signOut(auth);
 };
+const sheet = (sid, id) => openSheet(sid, id, { show, offline });
 
 S.onAuthStateChanged(auth, async user => {
   if (!user) return askLogin();
@@ -32,10 +38,15 @@ S.onAuthStateChanged(auth, async user => {
 function askLogin() {
   show('form', 'أهلاً', 'أول مرة بس: ادخل بحساب Google واربطه برقمك الجامعي.',
     '<button id="in" class="primary">الدخول بحساب Google</button><p id="err" class="error"></p>');
-  document.getElementById('in').onclick = () => S.login().catch(() => {
+  document.getElementById('in').onclick = () => {
+    // على الكمبيوتر الدخول بينتهي مع إغلاق المتصفح، لأنه ممكن يكون جهاز المختبر
+    const phone = matchMedia('(pointer: coarse)').matches;
+    S.setPersistence(auth, phone ? S.browserLocalPersistence : S.browserSessionPersistence).catch(() => {});
+    S.login().catch(() => {
     document.getElementById('err').textContent =
       'ما زبط الدخول. افتح الصفحة من Chrome أو Safari، مش من داخل تطبيق ثاني.';
-  });
+    });
+  };
 }
 
 function askId(user) {
@@ -80,7 +91,33 @@ function confirmId(user, id, name) {
 const nameOf = async id => (await getDoc(doc(db, 'directory', id))).data()?.name || id;
 
 async function idle(id) {
-  show('idle', esc(await nameOf(id)), 'حسابك جاهز. افتح كاميرا التلفون وامسح الكود من شاشة المختبر.');
+  const name = esc(await nameOf(id));
+  show('idle', name, 'لتسجيل الحضور، امسح الكود من شاشة المختبر بكاميرا التلفون.', `
+    <form id="lab"><label>لفتح اللاب شيت، اكتب كود اللاب
+    <input id="code" inputmode="numeric" maxlength="4" autocomplete="off" required></label>
+    <button class="primary">افتح الشيت</button></form><p id="err" class="error" role="alert"></p>`);
+  const go = async code => {
+    try {
+      const sid = /^\d{4}$/.test(code) && await sessionFromCode(code);
+      sid ? sheet(sid, id) : document.getElementById('err').textContent = 'هذا الكود مش صحيح. تأكد منه من شاشة المختبر.';
+    } catch (e) { offline(e); }
+  };
+  document.getElementById('lab').onsubmit = e => {
+    e.preventDefault();
+    go(S.latinDigits(document.getElementById('code').value.trim()));
+  };
+  if (labCode) { const c = labCode; labCode = null; go(c); }
+}
+
+// بعد التسجيل: زر للشيت من نفس الجهاز
+async function present(session, id, title) {
+  show('ok', title, esc(await nameOf(id)), '<button id="sheet">افتح اللاب شيت</button><p id="err"></p>');
+  document.getElementById('sheet').onclick = async () => {
+    if (await sheetReady(session).catch(() => false)) return sheet(session, id);
+    // ممكن يكون سلّم أصلاً، أو الشيت لسا ما انفتح
+    if ((await getDoc(doc(db, 'sessions', session, 'work', id)).catch(() => null))?.exists()) return sheet(session, id);
+    document.getElementById('err').textContent = 'الشيت مش مفتوح هلأ. لما تفتحه الدكتورة اكبس مرة ثانية.';
+  };
 }
 
 async function register(id) {
@@ -94,7 +131,7 @@ async function register(id) {
   b.set(mine, { status: 'present', token, deviceId: device, at: S.serverTimestamp() });
   try {
     await b.commit();
-    return show('ok', 'تم تسجيل حضورك', esc(await nameOf(id)));
+    return present(session, id, 'تم تسجيل حضورك');
   } catch (e) {
     if (e.code !== 'permission-denied') return offline(e);
   }
@@ -102,7 +139,7 @@ async function register(id) {
   try {
     const old = await getDoc(mine);
     if (old.exists()) return old.data().status === 'present'
-      ? show('ok', 'إنت مسجل أصلاً', esc(await nameOf(id)))
+      ? present(session, id, 'إنت مسجل أصلاً')
       : show('bad', 'ما بتقدر تسجل', 'حالتك بهذه المحاضرة عدلتها الدكتورة. راجعها.');
     const s = await getDoc(doc(db, 'sessions', session));
     if (!s.exists() || s.data().status !== 'open')

@@ -57,6 +57,7 @@ export const onAuthStateChanged = (_, cb) => {
 };
 export class GoogleAuthProvider { setCustomParameters() {} }
 export const signInWithPopup = async () => { sessionStorage.demoIn = '1'; enter(); };
+export const setPersistence = async () => {}, browserSessionPersistence = 0, browserLocalPersistence = 1;
 export const signOut = async () => { delete sessionStorage.demoIn; authObj.currentUser = null; authCb(null); };
 
 export const collection = (_, ...p) => ({ col: p.join('/') });
@@ -84,6 +85,11 @@ function check(d, path, value) {
   // بالتجربة فقط: أي تبويب يقدر يستعمل أي رقم، حتى لو استُعمل قبل
   if (p[0] === 'students' || p[0] === 'users') return;
   if (d[path]) deny();
+  if (p[2] === 'work' && p.length === 4) {
+    const s = d[`sessions/${p[1]}/sheet/main`];
+    if (d[`sessions/${p[1]}/attendance/${p[3]}`]?.status !== 'present') deny();
+    if (s?.status !== 'open' || Date.now() > s.openedAt.__ts + s.minutes * 60000) deny();
+  }
   if (p[2] === 'attendance') {
     const s = d['sessions/' + p[1]], t = d[`sessions/${p[1]}/tokens/${value.token}`];
     if (!s || s.status !== 'open' || !t || Date.now() > t.createdAt.__ts + 12000 * 10) deny();
