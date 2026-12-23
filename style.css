@@ -1,6 +1,6 @@
 /* دفتر الحضور: ورق أبيض، حبر كحلي، صح أخضر، قلم أحمر، وهايلايتر للي لسا مسجل */
 :root { --ink:#16264c; --soft:#5b6785; --line:#cbd5ea; --paper:#fff; --desk:#eef2fa;
-  --green:#0f6b45; --red:#bd2434; --mark:#ffe873; }
+  --green:#0f6b45; --red:#bd2434; --mark:#ffe873; --late:#8a4b00; }
 * { box-sizing:border-box }
 body { margin:0; background:var(--paper); color:var(--ink); font:400 16px/1.7 'Readex Pro',Tahoma,sans-serif }
 h1 { font-size:1.75rem; line-height:1.35; font-weight:700; margin:0 0 1rem }
@@ -43,6 +43,7 @@ td,th { padding:.55rem .5rem; border-bottom:1px solid var(--line) }
 #screen .acts { text-align:start; display:flex; flex-wrap:wrap; gap:.5rem }
 .live .num,.grid .num { display:block; color:var(--soft); font-size:.8rem; text-align:right }
 .live .present .state { color:var(--green); font-weight:700 } .live .removed .state { color:var(--red); font-weight:700 }
+.live .late { color:var(--late) } .live .state .num { display:inline; font-weight:400; margin-inline-start:.4rem }
 .live .none .state { color:var(--soft) } .live .state .muted { display:block; font-weight:400; font-size:.85rem }
 .live .present:first-child { background:linear-gradient(var(--mark),var(--mark)) }
 .foot { display:flex; justify-content:space-between; margin-top:1.5rem }
@@ -50,7 +51,7 @@ td,th { padding:.55rem .5rem; border-bottom:1px solid var(--line) }
 .wide #bar,.wide h1,.wide .session>section { display:none } .wide main { max-width:none; padding:1.5rem }
 .wide .session { display:block } .wide #screen { position:static; width:min(94vw,calc(100vh - 13.5rem)); margin:0 auto }
 .scroll { overflow-x:auto } .grid td,.grid th { border:1px solid var(--line) } .grid th small { display:block; font-size:.8rem }
-.grid .c { text-align:center; font-weight:700 } .grid .c-غ { color:var(--red) } .grid .c-ح { color:var(--green) }
+.grid .c { text-align:center; font-weight:700 } .grid .c-غ { color:var(--red) } .grid .c-ح { color:var(--green) } .grid .c-م,.key .c-م { color:var(--late) }
 .key { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem } .key button { margin-inline-start:auto } .key b { margin-inline-start:.8rem }
 .key .c-غ { color:var(--red) } .key .c-ح { color:var(--green) }
 .total span { display:block; font-size:.8rem } .near .total { background:var(--mark) } .over .total { background:var(--red); color:#fff }
